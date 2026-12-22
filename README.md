@@ -1,0 +1,120 @@
+# Agent Preflight
+
+**Check the checkout evidence for one local dev-server port before opening a preview.**
+
+Agent Preflight is a small, read-only Go CLI for local development. Instead
+of assuming that a responding port belongs to the checkout you intended, it
+looks for a same-user listener on the one loopback port you name and checks
+the evidence it can obtain about the listener's working directory.
+
+## Build and run
+
+Use Linux with a normally accessible `/proc`, Git on PATH, and
+[Go](https://go.dev/dl/) 1.22 or newer. The checked build toolchain is Go 1.27.5, and the project has no
+third-party module dependencies. Build from the extracted source folder; `-buildvcs=false` avoids trying to stamp ancestor Git metadata into a source-archive build:
+
+```sh
+go build -buildvcs=false -o agent-preflight ./cmd/agent-preflight
+./agent-preflight --project /absolute/path/to/expected-checkout --port 3000
+./agent-preflight --project /absolute/path/to/expected-checkout --port 3000 --format json
+./agent-preflight --project /absolute/path/to/expected-checkout --port 3000 --address ::1 --format json
+```
+
+Pass a single numeric port (1–65535), not a URL or a range. Run it on the same Linux host and in the same network namespace as your
+intended server, as the same user. The project path may be a subdirectory
+inside a supported Git checkout; local Git resolves it to its checkout root.
+It examines exactly one literal TCP endpoint. The default is `127.0.0.1`; 
+select native IPv6 with `--address ::1`. A browser may use a different one 
+when you type a hostname, so pass the address from the actual bound endpoint. 
+IPv4 and IPv6 checkouts can differ even on the same numeric port. On the IPv4 
+path, possible IPv6 wildcard/mapped overlap still returns unknown rather than 
+guessing. The explicit IPv6 path does not fall back to IPv4. No DNS, TCP connection, HTTP request, credentials or browser are
+needed by the diagnostic. It is not a remote client. macOS and Windows
+process lookup are not implemented in this release.
+
+### Try it without your dev server
+
+The native tests start their own disposable loopback listener with an
+OS-assigned port and use synthetic Git directories. They do not connect
+to your existing services. Install Git for this fixture, then run:
+
+```sh
+GOFLAGS=-buildvcs=false go test -v -count=1 -run '^TestNativeFixture' ./...
+```
+
+The [fixture notes](fixtures/README.md) explain the controlled setup.
+[Comparison notes](docs/comparison.md) show how to check the results
+against independently observed listener/cwd facts using Git and `lsof`.
+
+## Read and use the result
+
+| Exit | JSON status | Meaning |
+| --- | --- | --- |
+| 0 | `match` | The one attributable listener's current directory resolves to the same supported Git checkout root. |
+| 1 | `different` | The listener's current directory resolves to a different recognized Git checkout, including another linked worktree of the same repository. |
+| 2 | `unknown` or invalid input | There is no supported verdict: no visible listener, a non-Git or unsupported checkout, insufficient OS evidence, ambiguous or changing listeners, or a setup/argument error. |
+
+For scripts, use the built executable and inspect its exit code, not a
+substring in text output. The Go launcher can wrap a child’s nonzero status. Normal reports go to stdout, including nonzero diagnostic results. Invalid command-line syntax writes a short usage error to stderr and does not produce a report.
+JSON includes `schema_version`, `status`, `reason` and the selected
+`endpoint`; it omits PID, cwd, branch, arguments and environment. Use
+`--format html > preflight.html` for a local visual report.
+
+For example, write an HTML receipt without treating a nonzero result as
+permission to proceed:
+
+```sh
+if ./agent-preflight --project "$PROJECT_DIR" --port "$PORT" --format html > preflight.html; then
+  printf '%s\n' 'Directory evidence matched.'
+else
+  printf 'Preflight did not pass (exit %s). See preflight.html or stderr.\n' "$?"
+fi
+```
+
+A directory match is not proof of the branch, exact commit, serving files,
+browser route, application identity, or health. A service can serve content
+from a different location, rewrite requests, or change after the check.
+Treat unavailable ownership or working-directory evidence as unknown,
+including when Docker, an IDE, a tunnel, shared sockets or several workers
+sit between you and the application. Check the launch command or
+application output separately if identity or version matters.
+
+Agent Preflight does not scan port ranges, change the repository, start or
+stop an existing service, kill any other process, reserve a port, or manage
+server lifecycles.
+
+## Why this exists
+
+[Playwright's current test options](https://playwright.dev/docs/api/class-testconfig)
+distinguish both loopback families, while [Vite issue #23312](https://github.com/vitejs/vite/issues/23312)
+shows that a hostname can lead a client to the wrong family. That issue is
+about Windows; Agent Preflight reproduces only the underlying two-address
+ownership ambiguity on its **Linux** synthetic fixture, not the Windows bug.
+
+A [December 19, 2026 Codex report](https://github.com/openai/codex/issues/69435)
+described port 3000 serving the main checkout rather than a feature
+worktree. That incident also involved separate lost-worktree preservation
+concerns. The [request for better local server visibility](https://github.com/openai/codex/issues/42244)
+describes developers manually checking listener and process information
+when multiple tasks are running. These reports motivate a local ownership
+check, not a claim that this tool repairs Codex, preserves uncommitted work,
+or fixes preview/browser behavior.
+
+You can inspect one server with system tools such as `lsof` or Linux
+`ss` and process metadata. Agent Preflight turns a narrowly scoped check
+into a reusable guard with explicit uncertainty; it does not replace those
+tools or a process supervisor. [Playwright's web server configuration](https://playwright.dev/docs/test-webserver)
+can launch a new server or reuse an available endpoint. This tool is a
+separate preflight check when you intend to reuse an existing server, not
+a readiness check. [The author's worktree-port-check write-up](https://dev.to/arthur031221/when-a-preview-port-belongs-to-the-wrong-git-worktree-1c8b)
+describes a close alternative with richer Git checkout and visible-process
+details. Agent Preflight opts for a narrower Linux check with redacted
+output and fails closed when it cannot attribute one listener.
+
+[MIT License](LICENSE).
+
+To reproduce the same-port IPv4/IPv6 distinction without your application,
+build the executable as above and run
+`python3 scripts/demo-address.py ./agent-preflight`. The demo requires Linux,
+Git, Python 3, and IPv6 loopback support. It starts two synthetic processes on
+the same numeric port, one per address, and issues no network request.
