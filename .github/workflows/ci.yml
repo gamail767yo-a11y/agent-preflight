@@ -24,7 +24,8 @@ jobs:
         run: |
           set -euo pipefail
           source_dir=$(mktemp -d)
-          trap 'rm -rf -- "$source_dir"' EXIT
+          build_dir=$(mktemp -d)
+          trap 'rm -rf -- "$source_dir" "$build_dir"' EXIT
           git archive HEAD | tar -xf - -C "$source_dir"
           image=docker.io/library/golang:1.27.5-bookworm
           docker pull "$image"
@@ -33,16 +34,37 @@ jobs:
             --user "$(id -u):$(id -g)" --read-only \
             --tmpfs /tmp:rw,nosuid,nodev,exec,mode=1777 \
             --mount "type=bind,source=$source_dir,target=/src,readonly" \
+            --mount "type=bind,source=$build_dir,target=/out" \
             --workdir /src \
             -e HOME=/tmp -e GOCACHE=/tmp/go-cache -e GOPATH=/tmp/gopath \
             -e GOTELEMETRY=off -e GOTOOLCHAIN=local -e GOFLAGS=-buildvcs=false \
-            -e GOPROXY=off -e GOSUMDB=off \
+            -e GOPROXY=off -e GOSUMDB=off -e CGO_ENABLED=0 \
             "$image" /bin/sh -ec '
               go version
+              test "$(go env GOOS):$(go env GOARCH)" = linux:amd64
               go test -v -count=1 ./...
               go vet ./...
-              go build -buildvcs=false -o /tmp/agent-preflight ./cmd/agent-preflight
+              go build -trimpath -buildvcs=false -o /out/agent-preflight ./cmd/agent-preflight
               status=0
-              /tmp/agent-preflight || status=$?
+              /out/agent-preflight || status=$?
               test "$status" -eq 2
+              git init --template= -q /tmp/preflight-demo
+              status=0
+              /out/agent-preflight --project /tmp/preflight-demo --port 65534 --format json > /tmp/report.json || status=$?
+              test "$status" -eq 2
+              grep -F "\"reason\": \"no_listener\"" /tmp/report.json
             '
+          cp README.md LICENSE "$build_dir/"
+          dist="$RUNNER_TEMP/preflight-dist"
+          mkdir -p "$dist"
+          archive=agent-preflight-linux-x86_64.tar.gz
+          tar -czf "$dist/$archive" -C "$build_dir" agent-preflight README.md LICENSE
+          (cd "$dist" && sha256sum "$archive" > "$archive.sha256" && sha256sum -c "$archive.sha256")
+      - name: Upload tested native CLI package
+        if: github.event_name == 'push'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: agent-preflight-linux-x86_64
+          path: ${{ runner.temp }}/preflight-dist/*
+          if-no-files-found: error
+          retention-days: 30
