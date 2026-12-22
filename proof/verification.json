@@ -1,0 +1,16 @@
+{
+  "go": "1.27.5 linux/amd64",
+  "git": "2.56.1",
+  "original_clean": {
+    "passed_leaf_cases": 120,
+    "named_skips": 0
+  },
+  "revised_clean": {
+    "passed_leaf_cases": 127,
+    "named_skips": 0
+  },
+  "go_vet": "passed",
+  "same_fixture_manual_matches_in_both_builds": 6,
+  "proof": "Two synthetic listeners, different Git worktrees, same numeric port; no connection.",
+  "limitations": "Linux only. Checks observed CWD, not served content; ambiguous identities remain unknown."
+}

@@ -1,0 +1,66 @@
+{
+  "same_numeric_port": true,
+  "new": [
+    {
+      "checkout": "A",
+      "address": "127.0.0.1",
+      "exit": 0,
+      "report": {
+        "schema_version": 1,
+        "status": "match",
+        "reason": "same_worktree",
+        "endpoint": "127.0.0.1:33501"
+      }
+    },
+    {
+      "checkout": "A",
+      "address": "::1",
+      "exit": 1,
+      "report": {
+        "schema_version": 1,
+        "status": "different",
+        "reason": "different_worktree",
+        "endpoint": "[::1]:33501"
+      }
+    },
+    {
+      "checkout": "B",
+      "address": "127.0.0.1",
+      "exit": 1,
+      "report": {
+        "schema_version": 1,
+        "status": "different",
+        "reason": "different_worktree",
+        "endpoint": "127.0.0.1:33501"
+      }
+    },
+    {
+      "checkout": "B",
+      "address": "::1",
+      "exit": 0,
+      "report": {
+        "schema_version": 1,
+        "status": "match",
+        "reason": "same_worktree",
+        "endpoint": "[::1]:33501"
+      }
+    }
+  ],
+  "old": [
+    {
+      "address": "default IPv4",
+      "exit": 0,
+      "report": {
+        "schema_version": 1,
+        "status": "match",
+        "reason": "same_worktree",
+        "endpoint": "127.0.0.1:33501"
+      }
+    },
+    {
+      "address": "::1",
+      "exit": 2,
+      "report": null
+    }
+  ]
+}

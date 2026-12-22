@@ -1,0 +1,36 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GOTOOLCHAIN: local
+      GOFLAGS: '-buildvcs=false'
+      GOPROXY: 'off'
+      GOSUMDB: 'off'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.27.5'
+          cache: false
+      - run: go version
+      - run: go test -count=1 ./...
+      - run: go vet ./...
+      - run: go build -buildvcs=false -o agent-preflight ./cmd/agent-preflight
+      - name: Verify required arguments through the built CLI
+        shell: bash
+        run: |
+          status=0
+          ./agent-preflight || status=$?
+          test "$status" -eq 2

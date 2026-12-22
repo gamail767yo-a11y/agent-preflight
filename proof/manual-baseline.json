@@ -1,0 +1,61 @@
+{
+  "baseline": "lsof on known fixture PID and port; Git checkout roots",
+  "git": "git version 2.56.1",
+  "query_scope": "owned fixture only; no HTTP requests",
+  "cases": [
+    {
+      "case": "nested listener in expected checkout",
+      "manual": "match",
+      "cli": {
+        "status": "match",
+        "exit": 0,
+        "reason": "same_worktree"
+      }
+    },
+    {
+      "case": "sibling input directory inside the same checkout",
+      "manual": "match",
+      "cli": {
+        "status": "match",
+        "exit": 0,
+        "reason": "same_worktree"
+      }
+    },
+    {
+      "case": "other linked checkout, same commit and common Git directory",
+      "manual": "different",
+      "cli": {
+        "status": "different",
+        "exit": 1,
+        "reason": "different_worktree"
+      }
+    },
+    {
+      "case": "other independent repository",
+      "manual": "different",
+      "cli": {
+        "status": "different",
+        "exit": 1,
+        "reason": "different_worktree"
+      }
+    },
+    {
+      "case": "listener process outside a supported Git checkout",
+      "manual": "unknown",
+      "cli": {
+        "status": "unknown",
+        "exit": 2,
+        "reason": "listener_worktree_unknown"
+      }
+    },
+    {
+      "case": "port reserved by fixture, no TCP listener",
+      "manual": "unknown",
+      "cli": {
+        "status": "unknown",
+        "exit": 2,
+        "reason": "no_listener"
+      }
+    }
+  ]
+}
