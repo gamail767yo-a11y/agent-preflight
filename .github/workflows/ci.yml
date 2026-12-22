@@ -11,26 +11,38 @@ jobs:
   linux:
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    env:
-      GOTOOLCHAIN: local
-      GOFLAGS: '-buildvcs=false'
-      GOPROXY: 'off'
-      GOSUMDB: 'off'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version: '1.27.5'
-          cache: false
-      - run: go version
-      - run: go test -count=1 ./...
-      - run: go vet ./...
-      - run: go build -buildvcs=false -o agent-preflight ./cmd/agent-preflight
-      - name: Verify required arguments through the built CLI
+      # The native tests need a complete same-user /proc view. The hosted
+      # runner may contain inaccessible same-user processes; the CLI must
+      # report unknown in that case, not relax its ownership checks.
+      # Run the unchanged full suite against only disposable fixture processes.
+      - name: Full test, vet, build and CLI checks in isolated Linux
         shell: bash
         run: |
-          status=0
-          ./agent-preflight || status=$?
-          test "$status" -eq 2
+          set -euo pipefail
+          source_dir=$(mktemp -d)
+          trap 'rm -rf -- "$source_dir"' EXIT
+          git archive HEAD | tar -xf - -C "$source_dir"
+          image=docker.io/library/golang:1.27.5-bookworm
+          docker pull "$image"
+          docker run --rm --network none \
+            --cap-drop ALL --security-opt no-new-privileges \
+            --user "$(id -u):$(id -g)" --read-only \
+            --tmpfs /tmp:rw,nosuid,nodev,exec,mode=1777 \
+            --mount "type=bind,source=$source_dir,target=/src,readonly" \
+            --workdir /src \
+            -e HOME=/tmp -e GOCACHE=/tmp/go-cache -e GOPATH=/tmp/gopath \
+            -e GOTELEMETRY=off -e GOTOOLCHAIN=local -e GOFLAGS=-buildvcs=false \
+            -e GOPROXY=off -e GOSUMDB=off \
+            "$image" /bin/sh -ec '
+              go version
+              go test -v -count=1 ./...
+              go vet ./...
+              go build -buildvcs=false -o /tmp/agent-preflight ./cmd/agent-preflight
+              status=0
+              /tmp/agent-preflight || status=$?
+              test "$status" -eq 2
+            '
