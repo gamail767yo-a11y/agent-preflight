@@ -1,5 +1,7 @@
 # Agent Preflight
 
+[**Try the no-install proof demo**](https://gamail767yo-a11y.github.io/agent-preflight/) · [**Download v0.2.0**](https://github.com/gamail767yo-a11y/agent-preflight/releases/tag/v0.2.0)
+
 **Check the checkout evidence for one local dev-server port before opening a preview.**
 
 Agent Preflight is a small, read-only Go CLI for local development. Instead
