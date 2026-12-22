@@ -7,6 +7,30 @@ of assuming that a responding port belongs to the checkout you intended, it
 looks for a same-user listener on the one loopback port you name and checks
 the evidence it can obtain about the listener's working directory.
 
+## Why a port number is not enough
+
+A preview may respond on the expected **numeric port** while serving another Git worktree. In a [disposable two-listener experiment](proof/same-port-comparison.json), IPv4 was owned by checkout A and IPv6 by checkout B. The earlier IPv4-only version reported a match for its default IPv4 endpoint and could not inspect `::1`. The current version separates the endpoints:
+
+| Expected checkout | 127.0.0.1 | ::1 |
+| --- | --- | --- |
+| A | match (exit 0) | different (exit 1) |
+| B | different (exit 1) | match (exit 0) |
+
+Both synthetic listeners used exactly the same numeric port. These results are from actual local processes, not a speed benchmark or proof that a responding web server serves the intended files. Reproduce them with `python3 scripts/demo-address.py ./agent-preflight` after building, on Linux with Git, Python 3, accessible procfs and IPv6 loopback.
+
+## 60-second quickstart (Linux)
+
+```sh
+git clone https://github.com/gamail767yo-a11y/agent-preflight.git
+cd agent-preflight
+go build -buildvcs=false -o agent-preflight ./cmd/agent-preflight
+./agent-preflight --project /path/to/your/checkout --port 3000 --format json
+```
+
+Replace the checkout path and port with the values for your already running server. The check is read-only and sends no HTTP request. Exit 2 is uncertainty, not permission to proceed.
+
+[Successful push builds](https://github.com/gamail767yo-a11y/agent-preflight/actions/workflows/ci.yml) can also contain a native Linux x86-64 tar.gz and SHA-256 file under **Artifacts**. These are signed-in GitHub Actions downloads with limited retention, not registry packages. Extract the archive, verify its checksum (with `sha256sum -c`), and invoke `./agent-preflight` from the extracted directory. No macOS or Windows binary is offered.
+
 ## Build and run
 
 Use Linux with a normally accessible `/proc`, Git on PATH, and
