@@ -1,5 +1,7 @@
 # Agent Preflight
 
+**[▶ Watch the short video walkthrough (MP4)](https://github.com/gamail767yo-a11y/agent-preflight/releases/download/v0.2.0/agent-preflight-cinematic.mp4)**
+
 [**Try the no-install proof demo**](https://gamail767yo-a11y.github.io/agent-preflight/) · [**Download v0.2.0**](https://github.com/gamail767yo-a11y/agent-preflight/releases/tag/v0.2.0)
 
 **Check the checkout evidence for one local dev-server port before opening a preview.**
