@@ -24,6 +24,18 @@ Both synthetic listeners used exactly the same numeric port. These results are f
 
 ## 60-second quickstart (Linux)
 
+**Already have Go 1.22+?** Install the Linux CLI by its exact source revision:
+
+```sh
+go install github.com/gamail767yo-a11y/agent-preflight/cmd/agent-preflight@5fe3ef394760eacf41a158d044eeb0b145eea32e
+```
+
+Go installs the executable in `GOBIN`, or the `bin` directory in your `GOPATH` (typically `~/go/bin`). Run `agent-preflight --version` from your PATH. This commit fixes the module path only; the CLI reports `0.2.0`. Use the pinned revision: the original `v0.2.0` tag has a local module name and is **not** a supported `go install …@v0.2.0` target.
+
+**No Go compiler?** Download the [Linux x86-64 binary](https://github.com/gamail767yo-a11y/agent-preflight/releases/download/v0.2.0/agent-preflight-linux-x86_64.tar.gz) and [its SHA-256 file](https://github.com/gamail767yo-a11y/agent-preflight/releases/download/v0.2.0/agent-preflight-linux-x86_64.tar.gz.sha256) into an empty directory. Check it with `sha256sum -c agent-preflight-linux-x86_64.tar.gz.sha256`, then extract with `tar -xzf agent-preflight-linux-x86_64.tar.gz` and run `./agent-preflight --version`. This is a public release asset, not an expiring CI artifact.
+
+**Build from a checkout instead:**
+
 ```sh
 git clone https://github.com/gamail767yo-a11y/agent-preflight.git
 cd agent-preflight

@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	"agentpreflight"
+	"github.com/gamail767yo-a11y/agent-preflight"
 )
 
 const help = `Agent Preflight 0.2.0
