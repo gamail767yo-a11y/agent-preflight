@@ -1,0 +1,84 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="description" content="A no-install walkthrough of Agent Preflight's published synthetic proof."><title>Agent Preflight • synthetic proof</title><style>:root{color-scheme:dark;--bg:#0b1220;--surface:#152136;--line:#34465d;--text:#eaf3ff;--muted:#b3c2d4;--accent:#84e7bd;--warn:#ffcb8a;--blue:#a3bbff;font-family:system-ui,sans-serif}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);line-height:1.6}main{width:min(100% - 2rem,55rem);margin:3rem auto}header{margin-bottom:2rem}h1{font-size:clamp(2.3rem,6vw,4.1rem);line-height:1.08;letter-spacing:-.055em;margin:.6rem 0 1rem}h2{font-size:1.4rem;line-height:1.3}p{margin:.5rem 0 1rem}a{color:var(--accent);text-underline-offset:.2em}a:focus-visible,button:focus-visible,summary:focus-visible,input:focus-visible{outline:.2rem solid var(--accent);outline-offset:.2rem}.eyebrow{font-size:.78rem;letter-spacing:.15em;font-weight:700;color:var(--accent);text-transform:uppercase}.muted,small{color:var(--muted)}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,18rem),1fr));gap:1rem}.card,details,aside{background:var(--surface);border:1px solid var(--line);padding:1.25rem;border-radius:1rem}section{margin:2rem 0}.big{font-size:clamp(2rem,7vw,3.5rem);font-weight:800;line-height:1.1;color:var(--accent);font-variant-numeric:tabular-nums}.warn{color:var(--warn)}pre{background:#0b1220;border-radius:.6rem;padding:1rem;overflow:auto;font-size:.82rem;max-height:25rem;margin:1rem 0 0}code{overflow-wrap:anywhere}summary{cursor:pointer;font-weight:650}details{margin:.8rem 0}.actions{display:flex;flex-wrap:wrap;gap:.8rem}.actions a{display:inline-block;border:1px solid var(--line);padding:.65rem 1rem;border-radius:.65rem;text-decoration:none}.actions a:first-child{background:var(--accent);color:#0b1220;font-weight:700}table{border-collapse:collapse;width:100%;font-size:clamp(.72rem,2.5vw,1rem);text-align:left}th,td{border:1px solid var(--line);padding:.65rem}.table-wrap{overflow:auto}.bar{height:1.6rem;border-radius:.6rem;overflow:hidden;display:flex}.bar>span{height:100%;display:block}.legend{display:flex;flex-wrap:wrap;gap:1rem;font-size:.85rem}.legend span:before{content:"";display:inline-block;background:var(--dot);width:.9rem;height:.9rem;margin-right:.4rem;border-radius:.15rem}.radio{display:inline-flex;align-items:center;gap:.45rem;margin-right:1rem}input{accent-color:var(--accent)}footer{border-top:1px solid var(--line);padding:1.5rem 0;color:var(--muted)}@media(max-width:520px){main{margin:1.5rem auto}.card,details,aside{padding:.9rem}th,td{padding:.4rem}}</style></head><body><main><header><div class="eyebrow">Open-source CLI · v0.2.0 · synthetic proof</div><h1>A responding port is not checkout identity.</h1><p>Two disposable Linux listeners, two Git checkouts, one numeric port. See why looking at the exact loopback endpoint matters before previewing a server.</p><nav class="actions" aria-label="Project links"><a href="https://github.com/gamail767yo-a11y/agent-preflight/releases/tag/v0.2.0">Download verified Linux release</a><a href="https://github.com/gamail767yo-a11y/agent-preflight">GitHub source</a></nav></header><section><h2>01 · Recorded synthetic experiment</h2><div class="grid"><article class="card"><p class="muted">IPv4 endpoint</p><div class="big">A</div><p><code>127.0.0.1:33501</code> owned by checkout A.</p></article><article class="card"><p class="muted">IPv6 endpoint</p><div class="big">B</div><p><code>[::1]:33501</code> owned by checkout B.</p></article></div><p>These listeners were created for the experiment. No connection was made to them. The earlier IPv4-only build could check the default IPv4 endpoint but did not support the IPv6 address.</p></section><section><h2>02 · Before / after</h2><div class="card table-wrap"><table><thead><tr><th>Expected checkout</th><th>IPv4 127.0.0.1</th><th>IPv6 ::1</th></tr></thead><tbody><tr><th>A</th><td>Match · 0</td><td class="warn">Different · 1</td></tr><tr><th>B</th><td class="warn">Different · 1</td><td>Match · 0</td></tr></tbody></table><p class="muted">Old build for checkout A: IPv4 match/0, IPv6 unsupported/2 with no report.</p></div><aside style="margin-top:1rem"><fieldset style="border:0;padding:0;margin:0"><legend><strong>Inspect a recorded v0.2 outcome</strong></legend><label class="radio"><input type="radio" name="checkout" value="A" checked> Checkout A</label><label class="radio"><input type="radio" name="checkout" value="B"> Checkout B</label><br><label class="radio"><input type="radio" name="address" value="127.0.0.1" checked> IPv4</label><label class="radio"><input type="radio" name="address" value="::1"> IPv6</label></fieldset><p id="answer" aria-live="polite">Match · exit 0</p><small>Only selects one saved result from the proof matrix. It never looks at your device or queries any endpoint.</small></aside><details><summary>Inspect exact same-port JSON proof</summary><pre><code>{
+  "same_numeric_port": true,
+  "new": [
+    {
+      "checkout": "A",
+      "address": "127.0.0.1",
+      "exit": 0,
+      "report": {
+        "schema_version": 1,
+        "status": "match",
+        "reason": "same_worktree",
+        "endpoint": "127.0.0.1:33501"
+      }
+    },
+    {
+      "checkout": "A",
+      "address": "::1",
+      "exit": 1,
+      "report": {
+        "schema_version": 1,
+        "status": "different",
+        "reason": "different_worktree",
+        "endpoint": "[::1]:33501"
+      }
+    },
+    {
+      "checkout": "B",
+      "address": "127.0.0.1",
+      "exit": 1,
+      "report": {
+        "schema_version": 1,
+        "status": "different",
+        "reason": "different_worktree",
+        "endpoint": "127.0.0.1:33501"
+      }
+    },
+    {
+      "checkout": "B",
+      "address": "::1",
+      "exit": 0,
+      "report": {
+        "schema_version": 1,
+        "status": "match",
+        "reason": "same_worktree",
+        "endpoint": "[::1]:33501"
+      }
+    }
+  ],
+  "old": [
+    {
+      "address": "default IPv4",
+      "exit": 0,
+      "report": {
+        "schema_version": 1,
+        "status": "match",
+        "reason": "same_worktree",
+        "endpoint": "127.0.0.1:33501"
+      }
+    },
+    {
+      "address": "::1",
+      "exit": 2,
+      "report": null
+    }
+  ]
+}</code></pre></details><details><summary>Inspect recorded verification summary</summary><pre><code>{
+  "go": "1.27.5 linux/amd64",
+  "git": "2.56.1",
+  "original_clean": {
+    "passed_leaf_cases": 120,
+    "named_skips": 0
+  },
+  "revised_clean": {
+    "passed_leaf_cases": 127,
+    "named_skips": 0
+  },
+  "go_vet": "passed",
+  "same_fixture_manual_matches_in_both_builds": 6,
+  "proof": "Two synthetic listeners, different Git worktrees, same numeric port; no connection.",
+  "limitations": "Linux only. Checks observed CWD, not served content; ambiguous identities remain unknown."
+}</code></pre></details></section><section><h2>03 · Reproduce in a disposable Linux fixture</h2><pre><code>git clone https://github.com/gamail767yo-a11y/agent-preflight.git
+cd agent-preflight
+go build -buildvcs=false -o agent-preflight ./cmd/agent-preflight
+python3 scripts/demo-address.py ./agent-preflight</code></pre><p>Requires Linux, Git, Go, Python 3 and IPv6 loopback. <a href="https://github.com/gamail767yo-a11y/agent-preflight/blob/v0.2.0/proof/same-port-comparison.json">Published raw proof</a>. A directory match does not establish the served content, branch, exact commit, route, health, or application identity. Unsupported or ambiguous evidence is unknown; this CLI does not manage servers or repair lost worktrees.</p></section><script>const saved=[{"checkout":"A","address":"127.0.0.1","exit":0,"report":{"schema_version":1,"status":"match","reason":"same_worktree","endpoint":"127.0.0.1:33501"}},{"checkout":"A","address":"::1","exit":1,"report":{"schema_version":1,"status":"different","reason":"different_worktree","endpoint":"[::1]:33501"}},{"checkout":"B","address":"127.0.0.1","exit":1,"report":{"schema_version":1,"status":"different","reason":"different_worktree","endpoint":"127.0.0.1:33501"}},{"checkout":"B","address":"::1","exit":0,"report":{"schema_version":1,"status":"match","reason":"same_worktree","endpoint":"[::1]:33501"}}];function show(){const c=document.querySelector("input[name=checkout]:checked").value,a=document.querySelector("input[name=address]:checked").value,row=saved.find(x=>x.checkout===c&&x.address===a);document.getElementById("answer").textContent=(row.report.status==="match"?"Match":"Different")+" · exit "+row.exit}document.querySelectorAll("input[type=radio]").forEach(x=>x.addEventListener("change",show));show();</script><footer>Static walkthrough of recorded public synthetic proof. No live CLI execution, filesystem or process reads, network probes, uploads, analytics, credentials, or model calls in this browser.</footer></main></body></html>
