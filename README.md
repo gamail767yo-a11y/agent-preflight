@@ -11,6 +11,8 @@ of assuming that a responding port belongs to the checkout you intended, it
 looks for a same-user listener on the one loopback port you name and checks
 the evidence it can obtain about the listener's working directory.
 
+[Worked example: One port, two checkouts](docs/field-note.md)
+
 ## Why a port number is not enough
 
 A preview may respond on the expected **numeric port** while serving another Git worktree. In a [disposable two-listener experiment](proof/same-port-comparison.json), IPv4 was owned by checkout A and IPv6 by checkout B. The earlier IPv4-only version reported a match for its default IPv4 endpoint and could not inspect `::1`. The current version separates the endpoints:
