@@ -13,8 +13,7 @@ A [VS Code user report](https://github.com/microsoft/vscode/issues/313472) descr
 ```sh
 : "${EXPECTED_CHECKOUT:?set the intended checkout root}"
 : "${DEV_PORT:?set the exact port used by the tests}"
-agent-preflight --project "$EXPECTED_CHECKOUT" --address 127.0.0.1 \\
-  --port "$DEV_PORT" --format json || exit "$?"
+agent-preflight --project "$EXPECTED_CHECKOUT" --address 127.0.0.1 --port "$DEV_PORT" --format json || exit "$?"
 ```
 
 Exit 0 allows the next CI step. Exit 1 means a different checkout; exit 2 means unknown or invalid input. Both stop the step. For an IPv6 listener use `::1` in the check and `[::1]` in the browser URL. This does not identify the correct port for you or prove what content the server returns.
