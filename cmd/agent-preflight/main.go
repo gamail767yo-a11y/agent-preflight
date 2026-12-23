@@ -10,7 +10,7 @@ import (
 	"github.com/gamail767yo-a11y/agent-preflight"
 )
 
-const help = `Agent Preflight 0.2.0
+const help = `Agent Preflight 0.2.1
 Usage: agent-preflight --project PATH --port N [--address 127.0.0.1|::1] [--format text|json|html]
 
 Compare one same-user local TCP listener at 127.0.0.1:N (default) or [::1]:N.
@@ -100,7 +100,7 @@ func run(args []string, stdout, stderr io.Writer, check func(string, string, int
 		}
 		return 0
 	case "version":
-		if _, err := io.WriteString(stdout, "0.2.0\n"); err != nil {
+		if _, err := io.WriteString(stdout, "0.2.1\n"); err != nil {
 			return 2
 		}
 		return 0
