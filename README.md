@@ -26,6 +26,15 @@ Both synthetic listeners used exactly the same numeric port. These results are f
 
 ## 60-second quickstart (Linux)
 
+**Homebrew on Linux:** install the CLI from the [project tap](https://github.com/gamail767yo-a11y/homebrew-tap/blob/main/Formula/agent-preflight.rb) and check that it starts:
+
+```sh
+brew install gamail767yo-a11y/tap/agent-preflight
+agent-preflight --version
+```
+
+The formula builds from the tagged source. The listener check needs Linux `/proc`; this is not a macOS or Windows port.
+
 **Already have Go 1.22+?** Install the Linux CLI by its exact source revision:
 
 ```sh
