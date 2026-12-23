@@ -60,6 +60,22 @@ jobs:
           archive=agent-preflight-linux-x86_64.tar.gz
           tar -czf "$dist/$archive" -C "$build_dir" agent-preflight README.md LICENSE
           (cd "$dist" && sha256sum "$archive" > "$archive.sha256" && sha256sum -c "$archive.sha256")
+          # Exercise what a release consumer receives, not just the pre-archive build.
+          consumer=$(mktemp -d "$RUNNER_TEMP/preflight-consumer.XXXXXX")
+          tar -xzf "$dist/$archive" -C "$consumer"
+          (
+            cd "$consumer"
+            test -s LICENSE
+            test -s README.md
+            test -x ./agent-preflight
+            expected=$("$build_dir/agent-preflight" --version)
+            installed=$(./agent-preflight --version)
+            test -n "$expected"
+            test "$installed" = "$expected"
+            status=0
+            ./agent-preflight --project . --port 0 > /dev/null 2>&1 || status=$?
+            test "$status" -eq 2
+          )
       - name: Upload tested native CLI package
         if: github.event_name == 'push'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
