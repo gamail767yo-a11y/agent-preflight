@@ -4,6 +4,7 @@
 #endif
 #define WIN32_LEAN_AND_MEAN
 #include <winsock2.h>
+#include <ws2tcpip.h> /* IPv6 MIB types require Ws2ipdef via this public header. */
 #include <windows.h>
 #include <iphlpapi.h>
 #include <stddef.h>
