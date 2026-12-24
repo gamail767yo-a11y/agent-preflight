@@ -11,6 +11,17 @@ of assuming that a responding port belongs to the checkout you intended, it
 looks for a same-user listener on the one loopback port you name and checks
 the evidence it can obtain about the listener's working directory.
 
+### Developer-only platform previews (not released support)
+
+Linux remains the supported passive worktree CLI. Experimental, explicitly
+opt-in sources are documented separately: [Darwin BSD-TCP adapter](docs/darwin-preview.md),
+[Windows TCP-table observation](preview/windows/passive/README.md), and
+[cooperative response attestation](preview/windows/cooperative/README.md).
+Default macOS and Windows builds still report unsupported; the Windows
+companion and cooperative protocol do not establish live OS worktree
+identity. Native verification is required before any additional platform
+support or release is claimed.
+
 [Worked example: One port, two checkouts](docs/field-note.md)
 
 ## Why a port number is not enough

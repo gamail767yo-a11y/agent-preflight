@@ -15,6 +15,8 @@ import (
 	"syscall"
 )
 
+const passivePlatformSupported = true
+
 const (
 	maxTableBytes = 2 * 1024 * 1024
 	maxTableRows  = 24_000
