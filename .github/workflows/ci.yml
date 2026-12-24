@@ -45,6 +45,7 @@ jobs:
               go test -v -count=1 ./...
               go vet ./...
               go build -trimpath -buildvcs=false -o /out/agent-preflight ./cmd/agent-preflight
+              test "$(/out/agent-preflight --version)" = 0.3.0-preview.1
               status=0
               /out/agent-preflight || status=$?
               test "$status" -eq 2
@@ -55,10 +56,12 @@ jobs:
               grep -F "\"reason\": \"no_listener\"" /tmp/report.json
             '
           cp README.md LICENSE "$build_dir/"
+          mkdir -p "$build_dir/docs"
+          cp docs/platform-previews-install.md "$build_dir/docs/"
           dist="$RUNNER_TEMP/preflight-dist"
           mkdir -p "$dist"
-          archive=agent-preflight-linux-x86_64.tar.gz
-          tar -czf "$dist/$archive" -C "$build_dir" agent-preflight README.md LICENSE
+          archive=agent-preflight-v0.3.0-preview.1-linux-x86_64.tar.gz
+          tar -czf "$dist/$archive" -C "$build_dir" agent-preflight README.md LICENSE docs/platform-previews-install.md
           (cd "$dist" && sha256sum "$archive" > "$archive.sha256" && sha256sum -c "$archive.sha256")
           # Exercise what a release consumer receives, not just the pre-archive build.
           consumer=$(mktemp -d "$RUNNER_TEMP/preflight-consumer.XXXXXX")
@@ -67,15 +70,33 @@ jobs:
             cd "$consumer"
             test -s LICENSE
             test -s README.md
+            test -s docs/platform-previews-install.md
             test -x ./agent-preflight
             expected=$("$build_dir/agent-preflight" --version)
             installed=$(./agent-preflight --version)
-            test -n "$expected"
+            test "$expected" = 0.3.0-preview.1
             test "$installed" = "$expected"
             status=0
             ./agent-preflight --project . --port 0 > /dev/null 2>&1 || status=$?
             test "$status" -eq 2
           )
+          # The submitted archive's extracted CLI, not another rebuilt
+          # executable, must also pass the complete live Linux fixture.
+          docker run --rm --network none \
+            --cap-drop ALL --security-opt no-new-privileges \
+            --user "$(id -u):$(id -g)" --read-only \
+            --tmpfs /tmp:rw,nosuid,nodev,exec,mode=1777 \
+            --mount "type=bind,source=$source_dir,target=/src,readonly" \
+            --mount "type=bind,source=$consumer,target=/consumer,readonly" \
+            --workdir /src \
+            -e HOME=/tmp -e GOCACHE=/tmp/go-cache -e GOPATH=/tmp/gopath \
+            -e GOTELEMETRY=off -e GOTOOLCHAIN=local -e GOFLAGS=-buildvcs=false \
+            -e GOPROXY=off -e GOSUMDB=off -e CGO_ENABLED=0 \
+            -e AGENT_PREFLIGHT_TEST_CONSUMER=/consumer/agent-preflight \
+            "$image" go test -json -count=1 -run '^TestNativeFixture$' . \
+            > "$dist/consumer-tests.json" || { cat "$dist/consumer-tests.json"; exit 1; }
+          python3 scripts/check_native_events.py "$dist/consumer-tests.json" \
+            --suite TestNativeFixture --minimum-subtests 24
       - name: Upload tested native CLI package
         if: github.event_name == 'push'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

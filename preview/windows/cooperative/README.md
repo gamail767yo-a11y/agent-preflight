@@ -22,9 +22,18 @@ loopback. It runs the verifier in a separate subprocess and sends the
 registration through its private standard input. The same listener also
 serves a simple test-owned application page. It closes all sockets on exit.
 This demo does not use Git, connect to the internet, or access existing dev
-servers. The implementation was exercised on Linux with native TCP sockets;
-native Windows and macOS runtime coverage is still pending. There is no
-dependency on PowerShell, Visual Studio or Go for this Python preview.
+servers. The implementation was exercised on Linux and, at source commit
+[`b010d8b`](https://github.com/gamail767yo-a11y/agent-preflight/commit/b010d8b945cf98497838c0cadc059d487b44bd22),
+both native Windows x64 and ARM64 under CPython 3.13
+([push CI](https://github.com/gamail767yo-a11y/agent-preflight/actions/runs/51616707744),
+[PR CI](https://github.com/gamail767yo-a11y/agent-preflight/actions/runs/51616717004)).
+The documented minimum is Python 3.11; that version and macOS runtime coverage
+are not established by those Windows runs. There is no dependency on PowerShell,
+Visual Studio, Go, pip packages or administrator permissions for this source preview.
+
+For a separate Windows-only opt-in check of a bundled child launched from an
+explicit physical local NTFS Git root, see [Trusted launcher](TRUSTED-LAUNCHER.md).
+It returns a different evidence type and exit code, not passive OS ownership.
 
 The verifier's **exit code 3** denotes a verified registered-app response.
 Exit 2 means unknown, including invalid input, unsupported/missing transport,
@@ -120,8 +129,9 @@ to weaker evidence occurs.
 
 Execute only from a trusted installation directory using a known Python
 interpreter and trusted module search path; arbitrary project-controlled
-files/environment can alter runtime behavior. Release gates: independent review; native CI on Windows x64/ARM64 and macOS
-architectures claimed, with real IPv4/IPv6 app fixtures and no silent skips;
+files/environment can alter runtime behavior. Keep independent review and native
+CI on every newly claimed source commit, with real IPv4/IPv6 fixtures and no
+silent skips. No macOS runtime claim from the Windows results; remaining gates:
 integration with a real explicitly opted-in development server; reviewed
 trusted checkout labeling/secret provisioning; preserve Linux regression
 suite. The separate passive Windows prototype and WSL same-namespace option

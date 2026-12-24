@@ -1,10 +1,15 @@
 # Agent Preflight: isolated Windows proof, not a native worktree port
 
-Status: **prototype only**. Neither this directory nor any binary has been
-published, merged or installed. Existing Linux CLI and exit contract unchanged.
-Native Windows collector has **not been built or executed on Windows**. No
-claim about supported Windows builds, Windows security-grade ownership, speed
-or native compatibility is warranted. Local portable fixtures are not Windows CI.
+Status: **limited native engineering preview, not a Windows worktree port**.
+The existing Linux CLI and exit contract are unchanged. On source commit
+[`b010d8b`](https://github.com/gamail767yo-a11y/agent-preflight/commit/b010d8b945cf98497838c0cadc059d487b44bd22),
+both native Windows x64 and ARM64 hosted jobs compiled the companion using
+MSVC 14.52.37025 and Windows SDK 10.0.26100.0 with /W4 /WX, passed the
+46 classifier assertions, and exercised the extracted native executable
+against four test-owned listener probes plus invalid input. This is specific
+preview evidence, not a claim about general passive worktree ownership,
+performance, arbitrary process CWD, all Windows versions or all network stacks.
+New versioned packages require matching native CI and review.
 
 ## Why the passive Linux check cannot be faithfully replicated here
 
@@ -45,10 +50,10 @@ listener. Only the chosen endpoint and allowlisted reason are rendered. PID is
 used internally for change detection of the exact binding-context row, not
 printed. No process identifiers, paths, or raw table output are leaked.
 
-Usage proposal, **after actual Windows compiler and CI success**:
+Build the separate preview in a matching Windows SDK developer PowerShell:
 
 ```powershell
-# MSVC x64 developer PowerShell on Windows 10/11 (not executed here)
+# MSVC compiler targeting the verified native x64 or ARM64 runner
 cl /nologo /W4 /WX /std:c11 /O2 /D_WIN32_WINNT=0x0A00 observe-windows.c classify.c /Fe:listener-observe.exe
 .\listener-observe.exe 127.0.0.1 3000
 # Explicit IPv6 loopback, not hostname or mapped fallback
@@ -63,8 +68,7 @@ process generation, exclusive ownership or uninterrupted socket lifetime.
 A possible wildcard/mapped overlap is ambiguous, partial/failed table
 collection or unexpected pertinent state is unknown. `no_visible_listener`
 means no pertinent row in both accessible snapshots, not proof a port is free.
-Do not publish the companion before native compiler/CI and review; no
-distribution artifact has been made.
+CI creates separately labeled preview archives. A public distribution must use the exact reviewed source and tested package; see the scoped release notes for actual availability.
 
 Local executable test (Linux GCC only):
 
@@ -82,7 +86,7 @@ malformed row state/scope, zero binder, wildcard/mapped, other endpoint,
 bounds/overflow, every reason exit code 2. This validates classification,
 not native collection or Windows runtime.
 
-Planned native smoke (PowerShell 7; not executed):
+Native smoke (PowerShell 7; passed on both hosted architectures for b010d8b):
 
 ```powershell
 pwsh -NoProfile -File .\native-smoke.ps1 -Exe .\listener-observe.exe
@@ -98,55 +102,35 @@ collect cancellation/buffer changes. Do not run on user services. Test the
 library/loader on Windows, including project-controlled DLL lookup regression
 and privacy canaries before publishing a binary.
 
-## B. Optional cooperative instance response proof (not passive ownership)
+The mandatory preview release CI includes a separate benign loader/privacy
+gate on both native architectures. It builds a test-only DLL which returns
+an ordinary API error if incorrectly selected, places copies only in an
+owned disposable project CWD and child-only PATH, and checks the clean,
+checksum-verified extracted observer against selected and unrelated IPv4/IPv6
+listeners. It also requires the exact allowlisted JSON report and fixed
+redacted invalid-input error, with no echoed project/environment canary.
+This verifies the measured clean-installation CWD/PATH behavior, not every
+Windows loader configuration or a compromised installation. The canary DLL is
+never distributed.
 
-`cooperative_protocol.py` is a portable, in-process protocol proposal, no
-network calls and no installation. The future separately opt-in adapter has a
-different trust model: an explicitly trusted developer launch/integration
-provisions a fresh 256-bit app-instance secret and opaque, independently
-assigned checkout and instance identifiers. The registration key is never
-checked into Git, sent to the endpoint, exposed in a path, commandline, log or
-report; provision with a trusted same-user launch mechanism and protected
-local IPC. Trusted launcher must bind identity to a verified local checkout,
-not use branch/hash labels or self-declared CWD. Actual transport, registration,
-and trusted Windows path checks remain future native work.
+## B. Separate optional cooperative previews (not passive ownership)
 
-Caller creates a cryptographically random single-use challenge, and an app
-that has opted in responds with a bounded signed context for the literal
-loopback endpoint, instance and checkout IDs, and challenge. The verifier
-checks exact expected context, HMAC-SHA256, JSON field uniqueness and schema,
-response size and types. It returns
-`registered_instance_response_authenticated` only for correct signed context.
-The typed report always keeps `worktree_status: unknown`; authentication
-establishes possession of an explicitly provisioned key, not current OS CWD,
-exclusive socket ownership, app files or branch. An application may forward a
-request, be otherwise dishonest, or reuse a key; this protocol does not solve
-those cases. It is not protection against a malicious same-user process that
-can acquire a secret. A fresh challenge is required for every attempt and
-must be consumed once by the trusted caller.
+The response-only application attestation and trusted-child launcher now live
+in a separate source package, not in this passive collector. See
+[cooperative response README](../cooperative/README.md) and
+[trusted local Windows launcher](../cooperative/TRUSTED-LAUNCHER.md).
+If reading this file from the extracted observer archive, these separate
+source package documents are also available through the repository and
+[release page](https://github.com/gamail767yo-a11y/agent-preflight/releases).
+Both require explicit opt-in; active loopback requests to a trusted,
+purpose-built app are different from this passive table observation.
 
-The native observer report can be displayed alongside this independent
-opt-in observation. Do not combine two uncertain indicators into legacy PASS.
-
-Tested offline on the cloud Linux Python runtime:
-
-```sh
-PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -v test_cooperative_protocol.py
-```
-
-11 tests passed, including correct/fresh evidence, wrong key/instance/checkout/
-port/address, replay against a fresh challenge, tamper, duplicate/extra fields,
-invalid/oversize and invalid configuration. No transport test or native app
-integration is claimed.
-
-Before a real mode is shipped: explicit opt-in (active requests are different
-from default read-only no-request operation); secure fresh per-launch identity
-and key exchange, authenticated same-authority IPC or carefully restricted
-literal loopback transport, no proxies/redirects, bounded and timed messages,
-no receipt/registration side effects except approved scope, native tests on a
-disposable application, rejection of stale/malformed and spoofed/forwarded
-claims where detectible, and documentation of remaining limits. Do not
-auto-enable this mode or count it as worktree ownership support.
+Response-only attestation uses a distinct exit 3. Trusted local child context
+uses a distinct exit 4. Both always report worktree unknown, and invalid or
+insufficient evidence returns 2. Do not treat two uncertain observations
+as a legacy worktree success. These modes cannot certify arbitrary processes,
+dishonest applications, a malicious same-user process or exclusive socket
+ownership. Never create an automatic active fallback from this collector.
 
 ## C. Immediate WSL route
 

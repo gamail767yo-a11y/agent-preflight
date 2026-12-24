@@ -1,6 +1,7 @@
 # Experimental Darwin BSD-TCP adapter
 
-This is an opt-in, source-only engineering preview, **not released macOS support**.
+This is an opt-in engineering preview, **not general macOS support**.
+Only a separately labeled cgo-tagged preview build may exercise this adapter.
 The default macOS build still reports `unsupported_platform`. Linux remains
 the supported platform. Do not use the preview as an authentication, security,
 or exclusive-ownership guarantee.
@@ -120,8 +121,8 @@ actual selected transport before new coverage claims.
 
 The ordinary Linux-only native fixture is expected to skip on Darwin. A short
 build is not a substitute for native integration evidence. The tests must
-not skip based on IPv6 fixture availability. The supplemental revision is
-source-only until native hosted tests pass on exact target OS/architecture
+not skip based on IPv6 fixture availability. Publish a preview package only
+after native hosted tests pass on its exact source tree and target OS/architecture
 and independent review is complete. Parser/portable execution cannot certify
 the private Darwin ABI.
 

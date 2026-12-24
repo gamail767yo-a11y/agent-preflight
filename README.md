@@ -11,16 +11,23 @@ of assuming that a responding port belongs to the checkout you intended, it
 looks for a same-user listener on the one loopback port you name and checks
 the evidence it can obtain about the listener's working directory.
 
-### Developer-only platform previews (not released support)
+### Experimental platform previews — 0.3.0-preview.1
 
 Linux remains the supported passive worktree CLI. Experimental, explicitly
 opt-in sources are documented separately: [Darwin BSD-TCP adapter](docs/darwin-preview.md),
-[Windows TCP-table observation](preview/windows/passive/README.md), and
-[cooperative response attestation](preview/windows/cooperative/README.md).
+[Windows TCP-table observation](preview/windows/passive/README.md),
+[cooperative response attestation](preview/windows/cooperative/README.md), and
+[trusted local Windows child launcher](preview/windows/cooperative/TRUSTED-LAUNCHER.md).
 Default macOS and Windows builds still report unsupported; the Windows
-companion and cooperative protocol do not establish live OS worktree
-identity. Native verification is required before any additional platform
-support or release is claimed.
+companion and both cooperative modes do not establish arbitrary live OS
+worktree identity. Trusted-child and response-only modes are separate opt-in
+active checks, not passive ownership. Darwin is restricted to sampled BSD
+TCP evidence and private ABI profiles; other providers are not certified.
+
+See the [preview package and install guide](docs/platform-previews-install.md)
+and [Releases](https://github.com/gamail767yo-a11y/agent-preflight/releases)
+for the available versioned packages. Previews are not the stable release or
+a replacement for the existing Linux installation.
 
 [Worked example: One port, two checkouts](docs/field-note.md)
 
@@ -44,7 +51,7 @@ brew install gamail767yo-a11y/tap/agent-preflight
 agent-preflight --version
 ```
 
-The formula currently builds from the v0.2.0 tagged source and is Linux-only. The latest GitHub release is v0.2.1. The listener check needs Linux `/proc`; this is not a macOS or Windows port.
+The formula builds from the v0.2.0 tagged source and is Linux-only. The stable GitHub release is v0.2.1. The formula does not install or enable any platform preview.
 
 **Already have Go 1.22+?** Use the v0.2.1 source build below. The original v0.2.0 tag has a local module name and is **not** a supported `go install …@v0.2.0` target. The v0.2.1 checkout has the canonical module path; the documented source build was verified in [CI](https://github.com/gamail767yo-a11y/agent-preflight/actions/runs/51381015929).
 
@@ -61,7 +68,7 @@ go build -buildvcs=false -o agent-preflight ./cmd/agent-preflight
 
 Replace the checkout path and port with the values for your already running server. The check is read-only and sends no HTTP request. Exit 2 is uncertainty, not permission to proceed.
 
-[Successful push builds](https://github.com/gamail767yo-a11y/agent-preflight/actions/workflows/ci.yml) can also contain a native Linux x86-64 tar.gz and SHA-256 file under **Artifacts**. These are signed-in GitHub Actions downloads with limited retention, not registry packages. Extract the archive, verify its checksum (with `sha256sum -c`), and invoke `./agent-preflight` from the extracted directory. No macOS or Windows binary is offered.
+[Successful push builds](https://github.com/gamail767yo-a11y/agent-preflight/actions/workflows/ci.yml) can also contain a native Linux x86-64 tar.gz and SHA-256 file under **Artifacts**. These are signed-in GitHub Actions downloads with limited retention, not registry packages. The stable v0.2.1 release offers only the Linux binary; explicitly labeled platform preview packages are separate from it.
 
 ## Build and run
 
@@ -85,8 +92,9 @@ when you type a hostname, so pass the address from the actual bound endpoint.
 IPv4 and IPv6 checkouts can differ even on the same numeric port. On the IPv4 
 path, possible IPv6 wildcard/mapped overlap still returns unknown rather than 
 guessing. The explicit IPv6 path does not fall back to IPv4. No DNS, TCP connection, HTTP request, credentials or browser are
-needed by the diagnostic. It is not a remote client. macOS and Windows
-process lookup are not implemented. Running the Linux version inside WSL can only inspect a server in its accessible Linux environment and network namespace; it is not native Windows process lookup.
+needed by the passive diagnostic. It is not a remote client. An ordinary
+macOS or Windows build remains unsupported; see the explicitly scoped
+experimental modes above. Running the Linux version inside WSL can only inspect a server in its accessible Linux environment and network namespace; it is not native Windows process lookup.
 
 ### Try it without your dev server
 

@@ -210,13 +210,28 @@ func buildNativeFixture(t *testing.T) nativeFixtureCLI {
 	}
 	root = strings.TrimSpace(string(created))
 	binary := filepath.Join(private, "agent-preflight")
-	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
-	defer cancel()
-	build := exec.CommandContext(ctx, filepath.Join(runtime.GOROOT(), "bin", "go"), "build", "-buildvcs=false", "-o", binary, "./cmd/agent-preflight")
-	build.Env = append(os.Environ(), "GOPROXY=off", "GOSUMDB=off", "GOTOOLCHAIN=local")
-	log, err := build.CombinedOutput()
-	if err != nil {
-		t.Fatalf("build the public CLI: %v; %s", err, log)
+	if consumer, provided := os.LookupEnv("AGENT_PREFLIGHT_TEST_CONSUMER"); provided {
+		// CI alone explicitly selects the already-extracted, checksum-verified
+		// executable for a second complete fixture run. Ordinary tests continue
+		// to build the source. An invalid override never falls back silently.
+		if !filepath.IsAbs(consumer) {
+			t.Fatal("consumer fixture requires an absolute executable path")
+		}
+		info, err := os.Stat(consumer)
+		if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 {
+			t.Fatal("consumer fixture requires an absolute executable path")
+		}
+		binary = consumer
+		t.Log("Testing the extracted release consumer executable")
+	} else {
+		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+		defer cancel()
+		build := exec.CommandContext(ctx, filepath.Join(runtime.GOROOT(), "bin", "go"), "build", "-buildvcs=false", "-o", binary, "./cmd/agent-preflight")
+		build.Env = append(os.Environ(), "GOPROXY=off", "GOSUMDB=off", "GOTOOLCHAIN=local")
+		log, err := build.CombinedOutput()
+		if err != nil {
+			t.Fatalf("build the public CLI: %v; %s", err, log)
+		}
 	}
 	return nativeFixtureCLI{binary: binary, root: root, a: filepath.Join(root, "project"), b: filepath.Join(root, "project-linked"), c: filepath.Join(root, "unrelated"), nonRepo: filepath.Join(root, "no-repository")}
 }
