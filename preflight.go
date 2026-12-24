@@ -33,6 +33,11 @@ type listenerObservation struct {
 	inode uint64
 	start uint64
 	cwd   string
+	// Native adapters may provide additional identity evidence. Linux leaves these zero.
+	socketGeneration uint64
+	scopeGeneration  uint64
+	cwdDevice        uint64
+	cwdInode         uint64
 }
 
 type probeFunc func(int) (listenerObservation, string)
@@ -51,11 +56,28 @@ func CheckAddress(project, address string, port int) Result {
 	if address != IPv4Loopback && address != IPv6Loopback {
 		return Result{Status: StatusUnknown, Reason: "invalid_input", Port: port}
 	}
-	result := checkWith(project, port, ResolveWorktree, CompareWorktrees, func(port int) (listenerObservation, string) {
+	result := checkPlatformWith(project, port, passivePlatformSupported, ResolveWorktree, CompareWorktrees, func(port int) (listenerObservation, string) {
 		return probeListenerAddress(port, address)
 	})
 	result.Address = address
 	return result
+}
+
+// checkPlatformWith leaves the supported-platform path and its ordering intact.
+// An unsupported build must not resolve even an otherwise valid project path:
+// Windows UNC and mapped paths, for example, may trigger remote filesystem access.
+func checkPlatformWith(project string, port int, supported bool,
+	resolve func(string) (Worktree, error), compare func(Worktree, string) (Status, string),
+	probe probeFunc,
+) Result {
+	if supported {
+		return checkWith(project, port, resolve, compare, probe)
+	}
+	reason := "unsupported_platform"
+	if project == "" || port < 1 || port > 65535 {
+		reason = "invalid_input"
+	}
+	return Result{Status: StatusUnknown, Reason: reason, Port: port}
 }
 
 func checkWith(project string, port int, resolve func(string) (Worktree, error),

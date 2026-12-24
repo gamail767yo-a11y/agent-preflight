@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -128,11 +129,18 @@ type nativeFixtureReport struct {
 	Status        string `json:"status"`
 	Reason        string `json:"reason"`
 	Endpoint      string `json:"endpoint"`
+	EvidenceScope string `json:"evidence_scope,omitempty"`
 }
 
 type nativeFixtureCLI struct {
 	binary, root, a, b, c, nonRepo string
 }
+
+// Enabled only by the diagnostic rerun after a normal native CI failure.
+// Protect the ordinary CLI stderr contract: only exact scalar diagnostic
+// lines from the explicitly instrumented test build are logged separately.
+// The normal runs never strip stderr and never compile diagnostic output.
+var scopeDiagnosticLine = regexp.MustCompile(`^AP_SCOPE_DIAG [a-z0-9_]+ [0-9]+ [0-9]+ [0-9]+ -?[0-9]+$`)
 
 func (fixture nativeFixtureCLI) raw(t *testing.T, project string, port int, format string, extra ...string) ([]byte, []byte, int) {
 	t.Helper()
@@ -149,13 +157,25 @@ func (fixture nativeFixtureCLI) raw(t *testing.T, project string, port int, form
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	stdout, err := cmd.Output()
+	stderrBytes := stderr.Bytes()
+	if os.Getenv("AP_SCOPE_DIAGNOSTIC_TEST") == "1" {
+		var ordinary bytes.Buffer
+		for _, line := range bytes.SplitAfter(stderrBytes, []byte{'\n'}) {
+			if scopeDiagnosticLine.Match(bytes.TrimSuffix(line, []byte{'\n'})) {
+				t.Logf("%s", bytes.TrimSpace(line))
+			} else {
+				ordinary.Write(line)
+			}
+		}
+		stderrBytes = ordinary.Bytes()
+	}
 	if err != nil {
 		if exit, ok := err.(*exec.ExitError); ok {
-			return stdout, stderr.Bytes(), exit.ExitCode()
+			return stdout, stderrBytes, exit.ExitCode()
 		}
-		t.Fatalf("execute public CLI: %v (%s)", err, stderr.String())
+		t.Fatalf("execute public CLI: %v (%s)", err, stderrBytes)
 	}
-	return stdout, stderr.Bytes(), 0
+	return stdout, stderrBytes, 0
 }
 
 func (fixture nativeFixtureCLI) status(t *testing.T, project string, listenerPort int, want string) nativeFixtureReport {
@@ -170,7 +190,7 @@ func (fixture nativeFixtureCLI) status(t *testing.T, project string, listenerPor
 		t.Fatalf("parse CLI report: %v (%s; %s)", err, stdout, stderr)
 	}
 	endpoint := net.JoinHostPort("127.0.0.1", strconv.Itoa(listenerPort))
-	if result.SchemaVersion != 1 || result.Status != want || result.Endpoint != endpoint || result.Reason == "" {
+	if result.SchemaVersion != 1 || result.Status != want || result.Endpoint != endpoint || result.Reason == "" || result.EvidenceScope != passiveReportScope {
 		t.Fatalf("unexpected CLI report: %+v; wanted status=%s endpoint=%s", result, want, endpoint)
 	}
 	if reason, known := map[string]string{"match": "same_worktree", "different": "different_worktree"}[want]; known && result.Reason != reason {
@@ -190,13 +210,28 @@ func buildNativeFixture(t *testing.T) nativeFixtureCLI {
 	}
 	root = strings.TrimSpace(string(created))
 	binary := filepath.Join(private, "agent-preflight")
-	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
-	defer cancel()
-	build := exec.CommandContext(ctx, filepath.Join(runtime.GOROOT(), "bin", "go"), "build", "-buildvcs=false", "-o", binary, "./cmd/agent-preflight")
-	build.Env = append(os.Environ(), "GOPROXY=off", "GOSUMDB=off", "GOTOOLCHAIN=local")
-	log, err := build.CombinedOutput()
-	if err != nil {
-		t.Fatalf("build the public CLI: %v; %s", err, log)
+	if consumer, provided := os.LookupEnv("AGENT_PREFLIGHT_TEST_CONSUMER"); provided {
+		// CI alone explicitly selects the already-extracted, checksum-verified
+		// executable for a second complete fixture run. Ordinary tests continue
+		// to build the source. An invalid override never falls back silently.
+		if !filepath.IsAbs(consumer) {
+			t.Fatal("consumer fixture requires an absolute executable path")
+		}
+		info, err := os.Stat(consumer)
+		if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 {
+			t.Fatal("consumer fixture requires an absolute executable path")
+		}
+		binary = consumer
+		t.Log("Testing the extracted release consumer executable")
+	} else {
+		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+		defer cancel()
+		build := exec.CommandContext(ctx, filepath.Join(runtime.GOROOT(), "bin", "go"), "build", "-buildvcs=false", "-o", binary, "./cmd/agent-preflight")
+		build.Env = append(os.Environ(), "GOPROXY=off", "GOSUMDB=off", "GOTOOLCHAIN=local")
+		log, err := build.CombinedOutput()
+		if err != nil {
+			t.Fatalf("build the public CLI: %v; %s", err, log)
+		}
 	}
 	return nativeFixtureCLI{binary: binary, root: root, a: filepath.Join(root, "project"), b: filepath.Join(root, "project-linked"), c: filepath.Join(root, "unrelated"), nonRepo: filepath.Join(root, "no-repository")}
 }

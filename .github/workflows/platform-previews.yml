@@ -1,0 +1,398 @@
+name: Native platform previews
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  darwin-preview:
+    name: Darwin preview (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15-intel
+            arch: amd64
+            action_arch: x64
+            uname_arch: x86_64
+          - runner: macos-15
+            arch: arm64
+            action_arch: arm64
+            uname_arch: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    env:
+      EXPECT_ARCH: ${{ matrix.arch }}
+      EXPECT_UNAME: ${{ matrix.uname_arch }}
+      GOTOOLCHAIN: local
+      GOPROXY: 'off'
+      GOSUMDB: 'off'
+      GOTELEMETRY: 'off'
+      CGO_ENABLED: '1'
+      GOFLAGS: -buildvcs=false -tags=preflight_darwin_preview
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.27.5'
+          architecture: ${{ matrix.action_arch }}
+          cache: false
+      - name: Confirm native OS, architecture, toolchain and SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          sw_vers
+          test "$(uname -m)" = "$EXPECT_UNAME"
+          test "$(go env GOHOSTOS):$(go env GOHOSTARCH)" = "darwin:$EXPECT_ARCH"
+          test "$(go env GOOS):$(go env GOARCH):$(go env CGO_ENABLED)" = "darwin:$EXPECT_ARCH:1"
+          go version
+          git --version
+          xcrun --show-sdk-version
+          xcrun --find clang
+          python3 --version
+      - name: Untagged default stub and portable tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="$(mktemp -d "$RUNNER_TEMP/preview-stub.XXXXXX")"
+          # An ordinary cgo-enabled build must remain unsupported too.
+          for cgo in 0 1; do
+            CGO_ENABLED="$cgo" GOFLAGS=-buildvcs=false go test -count=1 ./...
+            CGO_ENABLED="$cgo" GOFLAGS=-buildvcs=false go build -o "$RUNNER_TEMP/default-stub" ./cmd/agent-preflight
+            test "$("$RUNNER_TEMP/default-stub" --version)" = 0.3.0-preview.1
+            code=0
+            "$RUNNER_TEMP/default-stub" --project "$repo/missing" --port 65534 --format json > "$RUNNER_TEMP/stub.json" || code=$?
+            test "$code" = 2
+            python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); assert (r["status"],r["reason"])==("unknown","unsupported_platform")' "$RUNNER_TEMP/stub.json"
+          done
+      - name: Required tagged native full suite and vet
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! go test -json -count=1 ./... > "$RUNNER_TEMP/darwin-tests.json"; then
+            cat "$RUNNER_TEMP/darwin-tests.json"
+            # Do not convert a failing normal result into a pass. A separate
+            # test-build-only rerun emits bounded aggregate counts/predicate
+            # codes; it does not print raw kernel rows or process evidence.
+            AP_SCOPE_DIAGNOSTIC_TEST=1 CGO_CFLAGS="-O2 -g -DAP_TEST_SCOPE_DIAGNOSTIC=1" \
+              go test -count=1 -v -run '^TestDarwinPreviewFixture$' . || true
+            exit 1
+          fi
+          python3 scripts/check_native_events.py "$RUNNER_TEMP/darwin-tests.json" \
+            --suite TestDarwinPreviewFixture --minimum-subtests 27 \
+            --required-pass TestDarwinPreviewParser --required-pass TestDarwinPreviewScopeParser \
+            --required-pass TestDarwinPreviewEvidenceScope --required-pass TestDarwinPreviewNetworkFramework \
+            --required-pass TestDarwinPreviewInitialPairRetry \
+            --allowed-skip TestNativeFixture
+          go vet ./...
+      - name: Build and verify exact native preview artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+          binary="$RUNNER_TEMP/agent-preflight-darwin-preview"
+          go build -trimpath -o "$binary" ./cmd/agent-preflight
+          python3 scripts/native_artifact.py --platform darwin --arch "$EXPECT_ARCH" \
+            --binary "$binary" --name "agent-preflight-v0.3.0-preview.1-darwin-$EXPECT_ARCH-bsd-preview" \
+            --output "$RUNNER_TEMP/preview" --include LICENSE --include docs/darwin-preview.md \
+            --go-version-check --expected-go-version 0.3.0-preview.1
+          go version -m "$RUNNER_TEMP/preview/consumer/$(basename "$binary")" | tee "$RUNNER_TEMP/preview/build-info.txt"
+          grep -F 'CGO_ENABLED=1' "$RUNNER_TEMP/preview/build-info.txt"
+          grep -F -- '-tags=preflight_darwin_preview' "$RUNNER_TEMP/preview/build-info.txt"
+          # Run required live tests against the exact extracted preview binary,
+          # in addition to the earlier independent source-build suite.
+          AGENT_PREFLIGHT_TEST_CONSUMER="$RUNNER_TEMP/preview/consumer/$(basename "$binary")" \
+            go test -json -count=1 -run '^(TestDarwinPreviewFixture|TestDarwinPreviewNetworkFramework)$' . \
+            > "$RUNNER_TEMP/darwin-consumer-tests.json" || { cat "$RUNNER_TEMP/darwin-consumer-tests.json"; exit 1; }
+          python3 scripts/check_native_events.py "$RUNNER_TEMP/darwin-consumer-tests.json" \
+            --suite TestDarwinPreviewFixture --minimum-subtests 27 --required-pass TestDarwinPreviewNetworkFramework
+      - name: Archive preview evidence
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: agent-preflight-darwin-${{ matrix.arch }}-preview
+          path: |
+            ${{ runner.temp }}/preview/*.zip
+            ${{ runner.temp }}/preview/*.sha256
+            ${{ runner.temp }}/preview/*.json
+            ${{ runner.temp }}/preview/build-info.txt
+            ${{ runner.temp }}/darwin-tests.json
+            ${{ runner.temp }}/darwin-consumer-tests.json
+          if-no-files-found: error
+          retention-days: 7
+  windows-preview:
+    name: Windows separate previews (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2025
+            arch: amd64
+            action_arch: x64
+            machine: AMD64
+          - runner: windows-11-arm
+            arch: arm64
+            action_arch: arm64
+            machine: ARM64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    env:
+      EXPECT_ARCH: ${{ matrix.arch }}
+      EXPECT_MACHINE: ${{ matrix.machine }}
+      GOTOOLCHAIN: local
+      GOPROXY: 'off'
+      GOSUMDB: 'off'
+      GOTELEMETRY: 'off'
+      CGO_ENABLED: '0'
+      GOFLAGS: -buildvcs=false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.27.5'
+          architecture: ${{ matrix.action_arch }}
+          cache: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: '3.13'
+          architecture: ${{ matrix.action_arch }}
+      - name: Verify native processes and retain untagged Go fallback
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $hostArch = [Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToUpperInvariant()
+          $expectedHost = if ($env:EXPECT_ARCH -eq 'amd64') {'X64'} else {'ARM64'}
+          $processArch=[Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture.ToString().ToUpperInvariant()
+          if ($hostArch -ne $expectedHost -or $processArch -ne $expectedHost) { throw "Unexpected OS/process architecture $hostArch/$processArch" }
+          if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
+          $PSVersionTable.PSVersion.ToString()
+          if ((go env GOHOSTOS) -ne 'windows' -or (go env GOHOSTARCH) -ne $env:EXPECT_ARCH) { throw "Incorrect Go host" }
+          if ((go env GOOS) -ne 'windows' -or (go env GOARCH) -ne $env:EXPECT_ARCH) { throw "Incorrect Go target" }
+          python -c "import os,sys,struct; f=open(sys.executable,'rb'); f.seek(60); off=struct.unpack('<I',f.read(4))[0]; f.seek(off); assert f.read(4)==b'PE\0\0'; assert struct.unpack('<H',f.read(2))[0]=={'AMD64':0x8664,'ARM64':0xaa64}[os.environ['EXPECT_MACHINE']]"
+          if ($LASTEXITCODE -ne 0) { throw "Wrong Python architecture" }
+          go version
+          git --version
+          go test -v -count=1 ./...
+          if ($LASTEXITCODE -ne 0) { throw 'Go portable/fallback tests failed' }
+          go vet ./...
+          if ($LASTEXITCODE -ne 0) { throw 'Go vet failed' }
+          go build -o "$env:RUNNER_TEMP\agent-preflight-unsupported.exe" ./cmd/agent-preflight
+          if ($LASTEXITCODE -ne 0) { throw 'Go stub build failed' }
+          $version=& "$env:RUNNER_TEMP\agent-preflight-unsupported.exe" --version
+          if ($LASTEXITCODE -ne 0 -or $version -ne '0.3.0-preview.1') { throw 'Unexpected Go stub version' }
+          $repo = Join-Path $env:RUNNER_TEMP ("stub-" + [guid]::NewGuid().ToString())
+          git init --template= -q $repo
+          if ($LASTEXITCODE -ne 0) { throw 'Disposable Git init failed' }
+          $PSNativeCommandUseErrorActionPreference=$false
+          $raw = & "$env:RUNNER_TEMP\agent-preflight-unsupported.exe" --project $repo --port 65534 --format json
+          if ($LASTEXITCODE -ne 2) { throw 'Windows default must remain unknown' }
+          $r=$raw|ConvertFrom-Json
+          if ($r.status -ne 'unknown' -or $r.reason -ne 'unsupported_platform') { throw 'Unexpected Windows default result' }
+          exit 0
+      - name: Build SDK diagnostic in native developer PowerShell
+        shell: pwsh
+        working-directory: preview/windows/passive
+        run: |
+          $ErrorActionPreference='Stop'
+          $PSNativeCommandUseErrorActionPreference=$false
+          $vswhere=Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          $vcComponent = if ($env:EXPECT_ARCH -eq 'amd64') {'Microsoft.VisualStudio.Component.VC.Tools.x86.x64'} else {'Microsoft.VisualStudio.Component.VC.Tools.ARM64'}
+          $vs=& $vswhere -latest -products '*' -requires $vcComponent -property installationPath
+          if ($LASTEXITCODE -ne 0 -or !$vs) { throw 'Visual Studio unavailable' }
+          & (Join-Path $vs 'Common7\Tools\Launch-VsDevShell.ps1') -Arch $env:EXPECT_ARCH -HostArch amd64 -SkipAutomaticLocation
+          $clPath=(Get-Command cl -CommandType Application).Source
+          Write-Output ("MSVC: " + $clPath)
+          Write-Output ("Windows SDK: " + $env:WindowsSDKVersion)
+          if (!$env:WindowsSDKVersion) { throw 'Missing SDK' }
+          # Microsoft documents amd64 DevShell host even for an ARM64 target.
+          # Compiler may be emulated; the output PE type and actual execution
+          # on the corresponding native runner are independently checked.
+          if ($clPath -notmatch [regex]::Escape('\Hostx64\')) { throw 'Unexpected compiler tool selection' }
+          cl /nologo /W4 /WX /std:c11 /O2 /D_WIN32_WINNT=0x0A00 observe-windows.c classify.c /Fe:listener-observe.exe
+          if ($LASTEXITCODE -ne 0) { throw 'Windows SDK build failed' }
+          cl /nologo /W4 /WX /std:c11 /O2 /D_WIN32_WINNT=0x0A00 classify.c test-classify.c /Fe:classifier-test.exe
+          if ($LASTEXITCODE -ne 0) { throw 'Classifier build failed' }
+          python ../../../scripts/native_artifact.py --platform windows --arch "$env:EXPECT_ARCH" --binary classifier-test.exe --name "classifier-test-windows-$env:EXPECT_ARCH" --output "$env:RUNNER_TEMP\classifier-package"
+          if ($LASTEXITCODE -ne 0) { throw 'Classifier PE machine verification failed' }
+          $raw=& .\classifier-test.exe
+          if ($LASTEXITCODE -ne 0 -or ($raw -join " ") -notmatch '46 assertions evaluated PASS') { throw 'Classifier failed' }
+          Write-Output $raw
+          python ../../../scripts/native_artifact.py --platform windows --arch "$env:EXPECT_ARCH" --binary listener-observe.exe --name "listener-observe-v0.3.0-preview.1-windows-$env:EXPECT_ARCH-preview" --output "$env:RUNNER_TEMP\preview" --include README.md --include ../../../LICENSE
+          if ($LASTEXITCODE -ne 0) { throw 'PE architecture or archive verification failed' }
+          $smoke=& pwsh -NoProfile -Command {
+            $ErrorActionPreference='Stop'
+            $PSNativeCommandUseErrorActionPreference=$false
+            & .\native-smoke.ps1 -Exe "$env:RUNNER_TEMP\preview\consumer\listener-observe.exe"
+            # Smoke has internally asserted that observer exit 2 is expected.
+            # Avoid propagating that intentional final native return code.
+            exit 0
+          }
+          if ($LASTEXITCODE -ne 0 -or ($smoke -join " ") -notmatch 'native observe smoke PASS') { throw 'Native listener smoke failed' }
+          Write-Output $smoke
+          # Separate benign native loader/privacy fixture. Build only in the
+          # isolated runner temp directory; the release observer stays clean.
+          $src=(Get-Location).Path
+          if (!(Select-String -LiteralPath (Join-Path $src 'observe-windows.c') -SimpleMatch 'LoadLibraryExW(L"iphlpapi.dll",NULL,LOAD_LIBRARY_SEARCH_SYSTEM32)' -Quiet)) { throw 'Explicit System32 loader contract missing' }
+          python -E -s -S -B -c "import unittest; s=unittest.defaultTestLoader.loadTestsFromName('test_privacy_logic'); r=unittest.TextTestRunner(verbosity=2).run(s); raise SystemExit(0 if r.wasSuccessful() and r.testsRun==4 and not r.skipped else 1)"
+          if ($LASTEXITCODE -ne 0) { throw 'Privacy gate portable validation failed' }
+          $canaryDir=Join-Path $env:RUNNER_TEMP ("ap-observer-canary-"+[guid]::NewGuid().ToString('N'))
+          if (Test-Path -LiteralPath $canaryDir) { throw 'Canary fixture directory already exists' }
+          $null=New-Item -ItemType Directory -Path $canaryDir
+          Push-Location $canaryDir
+          try {
+            cl /nologo /W4 /WX /std:c11 /O2 /D_WIN32_WINNT=0x0A00 /LD (Join-Path $src 'observer-dll-canary.c') /Fe:iphlpapi.dll /link ("/DEF:"+(Join-Path $src 'observer-dll-canary.def'))
+            if ($LASTEXITCODE -ne 0) { throw 'Benign canary compile failed' }
+            $exports=& dumpbin /nologo /exports iphlpapi.dll
+            if ($LASTEXITCODE -ne 0 -or ($exports -join " ") -notmatch '\bGetExtendedTcpTable\b') { throw 'Benign canary export missing' }
+          } finally { Pop-Location }
+          $observer="$env:RUNNER_TEMP\preview\consumer\listener-observe.exe"
+          $metaName="listener-observe-v0.3.0-preview.1-windows-$env:EXPECT_ARCH-preview.json"
+          $meta=Get-Content -LiteralPath (Join-Path "$env:RUNNER_TEMP\preview" $metaName) -Raw | ConvertFrom-Json
+          $expected=$meta.binary.sha256
+          $pristine=(Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $src 'listener-observe.exe')).Hash.ToLowerInvariant()
+          if (!$expected -or $meta.platform -ne 'windows' -or $meta.architecture -ne $env:EXPECT_ARCH -or $expected -ne $pristine) { throw 'Pristine observer does not match artifact manifest' }
+          python -E -s -S -B native_privacy_loader_test.py --observer $observer --canary (Join-Path $canaryDir 'iphlpapi.dll') --arch $env:EXPECT_ARCH --sha256 $expected
+          if ($LASTEXITCODE -ne 0) { throw 'Native loader/privacy gate failed' }
+          # Test DLL and its build directory are not part of any archive.
+          exit 0
+      - name: Native cooperative-runtime tests (distinct contract)
+        shell: pwsh
+        working-directory: preview/windows/cooperative
+        run: |
+          $ErrorActionPreference='Stop'
+          $PSNativeCommandUseErrorActionPreference=$false
+          python -B -c "import unittest; s=unittest.defaultTestLoader.discover('.'); r=unittest.TextTestRunner(verbosity=2).run(s); raise SystemExit(0 if r.wasSuccessful() and r.testsRun >= 32 and not r.skipped else 1)"
+          if ($LASTEXITCODE -ne 0) { throw 'Cooperative runtime native tests failed or missing' }
+          function Assert-AttestationReport($raw,$status,$reason) {
+            $r=$raw|ConvertFrom-Json
+            if ($r.PSObject.Properties.Name.Count -ne 5 -or $r.evidence_kind -ne 'cooperative_application_response' -or $r.diagnostic_schema_version -ne 1 -or $r.worktree_status -ne 'unknown' -or $r.attestation_status -ne $status -or $r.reason -ne $reason) {
+              throw 'Unexpected cooperative report schema/contract'
+            }
+          }
+          foreach ($family in @('ipv4','ipv6')) {
+            if ($family -eq 'ipv6') {$raw=& python -B demo_registered.py --ipv6}
+            else {$raw=& python -B demo_registered.py}
+            if ($LASTEXITCODE -ne 3) { throw "Expected separate attestation exit 3 ($family)" }
+            Assert-AttestationReport $raw 'registered_instance_response_authenticated' 'valid_expected_challenge_response'
+            Write-Output $raw
+          }
+          $raw='{}' | python -B check_registered.py
+          if ($LASTEXITCODE -ne 2) { throw 'Malformed registration did not fail closed' }
+          Assert-AttestationReport $raw 'unknown' 'invalid_registration'
+          exit 0
+      - name: Native trusted launcher on disposable local NTFS (distinct contract)
+        shell: pwsh
+        working-directory: preview/windows/cooperative
+        run: |
+          $ErrorActionPreference='Stop'
+          $PSNativeCommandUseErrorActionPreference=$false
+          # Hosted Actions workspace/temp may be ReFS. Do not relax the
+          # prototype's local NTFS-only contract to make tests pass.
+          $drive=[System.IO.DriveInfo]::new($env:SystemDrive + '\')
+          if ($drive.DriveType -ne [System.IO.DriveType]::Fixed -or $drive.DriveFormat -ne 'NTFS') { throw 'No verified local NTFS fixture drive' }
+          $git=(Get-Command git.exe -CommandType Application | Select-Object -First 1).Source
+          if (!$git -or ![IO.Path]::IsPathFullyQualified($git)) { throw 'No trusted absolute Git executable on runner' }
+          # This directory belongs only to a fresh disposable GitHub-hosted VM;
+          # no existing workspace, user repo or remapped volume is touched.
+          $temp=Join-Path $drive.RootDirectory.FullName ('ap-trusted-native-' + [guid]::NewGuid().ToString('N'))
+          if (Test-Path -LiteralPath $temp) { throw 'Fixture path already exists' }
+          $null=New-Item -ItemType Directory -Path $temp
+          $env:TEMP=$temp
+          $env:TMP=$temp
+          $env:TMPDIR=$temp
+          python -B native_trusted_test.py --git $git
+          if ($LASTEXITCODE -ne 0) { throw 'Native trusted launcher tests failed or missing' }
+          # Test one additional direct CLI invocation per loopback family.
+          $repo=Join-Path $temp 'cli-checkout'
+          & $git init --template= -q $repo
+          if ($LASTEXITCODE -ne 0) { throw 'Disposable NTFS Git init failed' }
+          function Assert-TrustedReport($raw,$status,$reason) {
+            $r=$raw|ConvertFrom-Json
+            if ($r.PSObject.Properties.Name.Count -ne 5 -or $r.diagnostic_schema_version -ne 1 -or $r.evidence_kind -ne 'trusted_cooperative_child_context' -or $r.worktree_status -ne 'unknown' -or $r.attestation_status -ne $status -or $r.reason -ne $reason) {
+              throw 'Unexpected trusted child report schema or contract'
+            }
+          }
+          foreach ($family in @('ipv4','ipv6')) {
+            if ($family -eq 'ipv6') { $raw=& python -E -s -S -B trusted_launch.py --project $repo --git $git --ipv6 }
+            else { $raw=& python -E -s -S -B trusted_launch.py --project $repo --git $git }
+            if ($LASTEXITCODE -ne 4) { throw "Expected trusted child exit 4 ($family)" }
+            Assert-TrustedReport $raw 'trusted_child_checkout_context_authenticated' 'authenticated_physical_root_and_child_listener_context'
+            Write-Output $raw
+          }
+          $raw=& python -E -s -S -B trusted_launch.py --project $temp --git $git
+          if ($LASTEXITCODE -ne 2) { throw 'Non-Git local directory did not fail closed' }
+          Assert-TrustedReport $raw 'unknown' 'context_unverified'
+          # Test-owned TemporaryDirectory fixtures are cleaned by test code.
+          # The disposable job VM removes this unique additional CLI fixture
+          # directory on deprovisioning, with no recursive deletion command.
+          exit 0
+      - name: Build and hash reproducible cooperative preview source archive
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $sha=(git rev-parse HEAD).Trim()
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot resolve exact source HEAD' }
+          $name='agent-preflight-v0.3.0-preview.1-windows-cooperative-preview.zip'
+          $hashes=@()
+          foreach ($dir in @('trusted-source-preview','trusted-source-reproduction')) {
+            $out=Join-Path $env:RUNNER_TEMP $dir
+            python -E -s -S -B scripts/trusted_runtime_artifact.py --commit $sha --output $out
+            if ($LASTEXITCODE -ne 0) { throw 'Source preview package failed' }
+            $archive=Join-Path $out $name
+            $actual=(Get-FileHash -Algorithm SHA256 -LiteralPath $archive).Hash
+            $sidecar=(Get-Content -LiteralPath ($archive+'.sha256') -Raw).Trim() -split '\s+',2
+            if ($sidecar.Count -ne 2 -or $sidecar[0] -ne $actual -or $sidecar[1] -ne $name) { throw 'Source archive checksum sidecar disagrees' }
+            $manifest=Get-Content -LiteralPath (Join-Path $out 'consumer\SOURCE-MANIFEST.json') -Raw | ConvertFrom-Json
+            if ($manifest.source_commit -ne $sha -or $manifest.release_version -ne '0.3.0-preview.1' -or $manifest.files.PSObject.Properties.Name.Count -ne 13) { throw 'Source manifest identity mismatch' }
+            $hashes+=$actual
+          }
+          if ($hashes.Count -ne 2 -or $hashes[0] -ne $hashes[1]) { throw 'Non-reproducible source archive' }
+          Write-Output ("Verified deterministic inner source ZIP SHA256: "+$hashes[0])
+          exit 0
+      - name: Native trusted source archive consumer tests (distinct exit 4/2)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $PSNativeCommandUseErrorActionPreference=$false
+          $drive=[System.IO.DriveInfo]::new($env:SystemDrive + '\')
+          if ($drive.DriveType -ne [System.IO.DriveType]::Fixed -or $drive.DriveFormat -ne 'NTFS') { throw 'No verified local NTFS fixture drive' }
+          $git=(Get-Command git.exe -CommandType Application | Select-Object -First 1).Source
+          if (!$git -or ![IO.Path]::IsPathFullyQualified($git)) { throw 'No absolute trusted Git' }
+          $temp=Join-Path $drive.RootDirectory.FullName ('ap-trusted-archive-'+[guid]::NewGuid().ToString('N'))
+          if (Test-Path -LiteralPath $temp) { throw 'Fixture path already exists' }
+          $null=New-Item -ItemType Directory -Path $temp
+          $env:TEMP=$temp; $env:TMP=$temp; $env:TMPDIR=$temp
+          Push-Location "$env:RUNNER_TEMP\trusted-source-preview\consumer"
+          try {
+            python -E -s -S -B -c "import unittest; s=unittest.defaultTestLoader.discover('.'); r=unittest.TextTestRunner(verbosity=2).run(s); raise SystemExit(0 if r.wasSuccessful() and r.testsRun == 32 and not r.skipped else 1)"
+            if ($LASTEXITCODE -ne 0) { throw 'Extracted source portable tests failed/missing' }
+            python -E -s -S -B native_trusted_test.py --git $git
+            if ($LASTEXITCODE -ne 0) { throw 'Extracted source native tests failed/missing' }
+            # Native tests already require actual CLI 4/2 and trusted child IPv4/v6.
+          } finally { Pop-Location }
+          exit 0
+      - name: Archive verified cooperative source preview separately
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: agent-preflight-windows-cooperative-source-${{ matrix.arch }}-preview
+          path: |
+            ${{ runner.temp }}/trusted-source-preview/*.zip
+            ${{ runner.temp }}/trusted-source-preview/*.sha256
+          if-no-files-found: error
+          retention-days: 7
+      - name: Archive preview evidence (not a new worktree CLI)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: listener-observe-windows-${{ matrix.arch }}-preview
+          path: |
+            ${{ runner.temp }}/preview/*.zip
+            ${{ runner.temp }}/preview/*.sha256
+            ${{ runner.temp }}/preview/*.json
+          if-no-files-found: error
+          retention-days: 7
