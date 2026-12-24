@@ -43,9 +43,19 @@ No cross-stack absence or full routing claim follows from reconciliation. Known 
 to be ignored. Global unrelated semantic rows are not interpreted as owner
 identities; unknown structural records anywhere veto.
 
-The initial BSD and supplemental table reads may retry up to three times only
-on an unstable generation or insufficient buffer; an unstable final recheck
-is a failure. An initial veto or failure is `listener_scope_unknown`; if
+The initial acquisition may retry at most three **whole dual-view rounds**,
+only on specifically typed transport/generation instability: an insufficient
+snapshot buffer, an incoherent header/footer generation/count, or differing
+cross-view epochs after all prefix, count and relevant-row checks passed.
+An impossible/malformed footer count is terminal. A retry refreshes both the
+primary BSD and supplemental views, never just the supplemental snapshot
+against a stale primary inventory. A previously observed stable primary
+identity (or absence) is anchored across retries; a changed candidate or
+a newly appearing/disappearing listener returns `listener_changed`, not
+success. Unknown provider/layout/permission, explicit scope/conflict/filter,
+unexplained count or normalized prefix mismatch, owner visibility errors,
+and all later/final rechecks are terminal rather than retryable.
+No delay or retry is added to a consistent initial pair. An initial veto or failure is `listener_scope_unknown`; if
 later evidence changes, `listener_changed` is returned. In a consistent
 supplemental snapshot with no BSD row, the result is still **unknown** with
 `bsd_listener_not_observed`, not a global absence claim. The tagged preview's
@@ -96,11 +106,11 @@ line/environment reads, privilege escalation, or process termination occur.
 
 The tests use only synthetic local Git worktrees and disposable local listener
 children. TestDarwinPreviewFixture requires real native execution and 27 cases;
-TestDarwinPreviewParser independently constructs 24 malformed/valid ABI-record
+TestDarwinPreviewParser independently constructs 25 malformed/valid ABI-record
 cases without inspecting live sockets. TestDarwinPreviewScopeParser compiles
-the supplemental byte decoder with 112 synthetic framing, identity, veto,
+the supplemental byte decoder with 119 synthetic framing, identity, veto,
 release-profile and bounds assertions (including exact-prefix and provider-count reconciliation); exhaustive truncated valid-snapshot
-prefixes must not produce consistency. TestDarwinPreviewEvidenceScope guards
+prefixes must not produce consistency. TestDarwinPreviewInitialPairRetry checks 35 synthetic callback policy cases (round limits, refreshed primary view, terminal vetoes, identity/absence changes and stale output rejection). TestDarwinPreviewEvidenceScope guards
 the explicit preview marker. TestDarwinPreviewNetworkFramework starts only
 a disposable literal-loopback listener and checks its own connection
 handshake, then checks that the scoped observer cannot falsely match an

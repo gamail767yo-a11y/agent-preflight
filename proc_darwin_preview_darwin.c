@@ -2,6 +2,7 @@
 
 #include "proc_darwin_preview.h"
 #include "proc_darwin_scope_parser.h"
+#include "proc_darwin_initial_pair.h"
 #include <sys/types.h>
 #include <sys/socket.h>
 #include <sys/socketvar.h>
@@ -146,7 +147,7 @@ static int parse_table_inventory(const unsigned char *data, size_t len, uint16_t
         if (record_len > len - off) goto end;
         if (record_len == sizeof(last)) {
             memcpy(&last, data + off, sizeof(last));
-            if (off + sizeof(last) != len || rows > first.xig_count) goto end;
+            if (off + sizeof(last) != len || rows > first.xig_count || last.xig_count > AP_MAX_ROWS) goto end;
             if (first.xig_gen != last.xig_gen || first.xig_sogen != last.xig_sogen ||
                 first.xig_count != last.xig_count) {
                 status = AP_TABLE_UNSTABLE;
@@ -284,12 +285,60 @@ static int n_scope_once(uint16_t port, int ipv6, const struct selected_socket *s
     return status;
 }
 
-static int n_scope_initial(uint16_t port, int ipv6, const struct selected_socket *selected,
-                           const struct ap_n_bsd_inventory *view, uint64_t *scope_generation) {
-    int status=AP_N_UNSTABLE;
-    for (int attempt=0;attempt<3 && status==AP_N_UNSTABLE;attempt++)
-        status=n_scope_once(port,ipv6,selected,view,scope_generation);
-    return status;
+struct initial_context {
+    uint16_t port;
+    int ipv6;
+    struct selected_socket *selected;
+    struct ap_n_bsd_inventory *view;
+};
+
+/* These adapters translate only the explicitly typed native acquisition
+ * instability statuses to retry. No unknown is reclassified as instability. */
+static int initial_primary(void *context,struct ap_pair_identity *identity) {
+    struct initial_context *c=context;
+    memset(c->selected,0,sizeof(*c->selected));
+    c->view->valid=0;c->view->rows=0;
+    int result=table_once(c->port,c->ipv6,c->selected,c->view);
+    switch (result) {
+    case AP_OK:
+        identity->id=c->selected->id;
+        identity->pcb_generation=c->selected->generation;
+        identity->uid=c->selected->uid;
+        identity->family=(uint32_t)c->selected->family;
+        identity->flags=(uint32_t)c->selected->flags;
+        memcpy(identity->address,&c->selected->address,16);
+        return AP_PAIR_SELECTED;
+    case AP_NO_LISTENER: return AP_PAIR_ABSENT;
+    case AP_TABLE_UNSTABLE: return AP_PAIR_ACQUISITION_UNSTABLE;
+    case AP_AMBIGUOUS: return AP_PAIR_AMBIGUOUS;
+    case AP_OWNER_UNKNOWN: return AP_PAIR_OWNER_UNKNOWN;
+    case AP_CHANGED: return AP_PAIR_CHANGED;
+    default: return AP_PAIR_SCOPE_UNKNOWN;
+    }
+}
+
+static int initial_supplementary(void *context,const struct ap_pair_identity *identity,
+                                 uint64_t *scope_generation) {
+    struct initial_context *c=context;
+    int status=n_scope_once(c->port,c->ipv6,identity ? c->selected : NULL,c->view,scope_generation);
+    switch (status) {
+    case AP_N_CONSISTENT: return AP_PAIR_SUPP_CONSISTENT;
+    case AP_N_UNSTABLE: return AP_PAIR_SUPP_ACQUISITION_UNSTABLE;
+    default: return AP_PAIR_SUPP_VETO;
+    }
+}
+
+static int initial_observation(uint16_t port,int ipv6,struct selected_socket *selected,
+                               struct ap_n_bsd_inventory *view,uint64_t *scope_generation) {
+    struct initial_context context={port,ipv6,selected,view};
+    switch (ap_pair_initial(&context,initial_primary,initial_supplementary,scope_generation)) {
+    case AP_PAIR_SELECTED: return AP_OK;
+    case AP_PAIR_ABSENT: return AP_NO_LISTENER;
+    case AP_PAIR_AMBIGUOUS: return AP_AMBIGUOUS;
+    case AP_PAIR_OWNER_UNKNOWN: return AP_OWNER_UNKNOWN;
+    case AP_PAIR_CHANGED: return AP_CHANGED;
+    default: return AP_SCOPE_UNKNOWN;
+    }
 }
 
 static int64_t now_ms(void) {
@@ -363,26 +412,9 @@ int ap_probe(uint16_t port, int ipv6, struct ap_observation *out) {
         return AP_SCOPE_UNKNOWN;
     }
     int *pids=NULL;
-    int result = AP_TABLE_UNSTABLE;
-    for (int attempt=0; attempt<3 && result==AP_TABLE_UNSTABLE; attempt++) {
-        result = table_once(port, ipv6, &selected, &view);
-    }
-    uint64_t scope_generation=0, last_scope_generation=0;
-    if (result == AP_NO_LISTENER) {
-        // Absence in BSD is not all-provider absence. Even this reason is
-        // permitted only when the extra view is consistent.
-        result=n_scope_initial(port,ipv6,NULL,&view,&scope_generation)==AP_N_CONSISTENT ?
-            AP_NO_LISTENER : AP_SCOPE_UNKNOWN;
-        goto end;
-    }
-    if (result != AP_OK) {
-        if (result==AP_TABLE_UNSTABLE) result=AP_SCOPE_UNKNOWN;
-        goto end;
-    }
-    if (n_scope_initial(port,ipv6,&selected,&view,&scope_generation)!=AP_N_CONSISTENT) {
-        result=AP_SCOPE_UNKNOWN;
-        goto end;
-    }
+    uint64_t scope_generation=0,last_scope_generation=0;
+    int result=initial_observation(port,ipv6,&selected,&view,&scope_generation);
+    if (result!=AP_OK) goto end;
     pids = calloc(AP_MAX_PROCS, sizeof(int));
     if (!pids) { result=AP_OWNER_UNKNOWN; goto end; }
     int count = proc_listpids(PROC_UID_ONLY, geteuid(), pids, AP_MAX_PROCS * sizeof(int));

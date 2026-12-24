@@ -218,8 +218,8 @@ int main(void) {
     REC("unrelated prefix type mismatch",le16(sock(1)+16,2),AP_N_VETO);
     REC("unrelated prefix protocol mismatch",le32(sock(1)+36,17),AP_N_VETO);
     REC("invalid primary snapshot",primary.valid=0,AP_N_VETO);
-    REC("primary PCB epoch differs",primary.pcb_epoch++,AP_N_VETO);
-    REC("primary socket epoch differs",primary.socket_epoch++,AP_N_VETO);
+    REC("primary PCB epoch differs with all other checks complete",primary.pcb_epoch++,AP_N_UNSTABLE);
+    REC("primary socket epoch differs with all other checks complete",primary.socket_epoch++,AP_N_UNSTABLE);
     REC("primary count exceeds supplemental",primary.count=5,AP_N_VETO);
     REC("primary row count exceeds capacity",primary.rows=4,AP_N_VETO);
     REC("primary missing sorted ID proof",primary.ids=NULL,AP_N_VETO);
@@ -251,6 +251,13 @@ int main(void) {
     run_reconciled("no BSD rows with accounted excluded rows and unrelated provider",n,NULL,AP_N_CONSISTENT);
     n=reset(1);le32(data+4,3);le32(data+n-AP_N_HEADER+4,3);
     run_reconciled("no BSD rows cannot hide a relevant provider",n,NULL,AP_N_VETO);
+    REC("epoch mismatch cannot retry a prefix contradiction",primary.pcb_epoch++;le32(sock(1)+64,600),AP_N_VETO);
+    REC("epoch mismatch cannot retry a count contradiction",primary.pcb_epoch++;primary.count++,AP_N_VETO);
+    REC("epoch mismatch cannot retry relevant filter",primary.pcb_epoch++;le32(sock(0)+100,8),AP_N_VETO);
+    REC("epoch mismatch cannot retry unknown extra provider shape",primary.pcb_epoch++;le32(row(2)+4,64),AP_N_VETO);
+    REC("epoch mismatch cannot retry missing primary proof",primary.pcb_epoch++;primary.valid=0,AP_N_VETO);
+    REC("epoch mismatch cannot retry alternate relevant listener",primary.pcb_epoch++;make_row(2,&want4);le64(sock(2)+8,9000);le64(row(2)+28,90),AP_N_VETO);
+    V4("impossible footer count is malformed",le32(data+n-AP_N_HEADER+4,AP_N_MAX_ROWS+1u),AP_N_VETO);
     printf("%u supplemental parser assertions evaluated PASS\n",cases);
-    return cases==112 ? 0 : 1;
+    return cases==119 ? 0 : 1;
 }

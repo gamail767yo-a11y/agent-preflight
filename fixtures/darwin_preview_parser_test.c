@@ -89,6 +89,7 @@ int main(void) {
     reset(); head.xig_len--;expect("wrong-header-size",encode(1,1),AP_SCOPE_UNKNOWN);
     reset(); tail.xig_gen++;expect("pcb-generation-changed",encode(1,1),AP_TABLE_UNSTABLE);
     reset(); tail.xig_sogen++;expect("socket-generation-changed",encode(1,1),AP_TABLE_UNSTABLE);
+    reset(); tail.xig_count=AP_MAX_ROWS+1;expect("impossible-footer-count-is-malformed",encode(1,1),AP_SCOPE_UNKNOWN);
     reset(); head.xig_count=tail.xig_count=2;expect("duplicate-identical-target",encode(2,1),AP_AMBIGUOUS);
     reset(); head.xig_count=tail.xig_count=2;second.xt_inpcb.xi_socket.xso_so=2;expect("different-target-socket",encode(2,1),AP_AMBIGUOUS);
     reset(); expect("too-many-rows",encode(2,1),AP_SCOPE_UNKNOWN);

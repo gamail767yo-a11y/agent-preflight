@@ -87,6 +87,7 @@ jobs:
             --suite TestDarwinPreviewFixture --minimum-subtests 27 \
             --required-pass TestDarwinPreviewParser --required-pass TestDarwinPreviewScopeParser \
             --required-pass TestDarwinPreviewEvidenceScope --required-pass TestDarwinPreviewNetworkFramework \
+            --required-pass TestDarwinPreviewInitialPairRetry \
             --allowed-skip TestNativeFixture
           go vet ./...
       - name: Build and verify exact native preview artifact

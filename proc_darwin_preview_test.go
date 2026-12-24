@@ -324,8 +324,8 @@ func TestDarwinPreviewParser(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parser fixture: %v: %s", err, output)
 	}
-	if n := bytes.Count(output, []byte("PASS ")); n != 24 {
-		t.Fatalf("expected 24 parser contract checks, got %d: %s", n, output)
+	if n := bytes.Count(output, []byte("PASS ")); n != 25 {
+		t.Fatalf("expected 25 parser contract checks, got %d: %s", n, output)
 	}
 	t.Logf("%s", output)
 }
@@ -363,8 +363,8 @@ func TestDarwinPreviewScopeParser(t *testing.T) {
 	if err != nil {
 		t.Fatalf("supplemental parser fixture: %v: %s", err, output)
 	}
-	if n := bytes.Count(output, []byte("PASS ")); n != 112 {
-		t.Fatalf("expected 112 supplemental contract checks, got %d: %s", n, output)
+	if n := bytes.Count(output, []byte("PASS ")); n != 119 {
+		t.Fatalf("expected 119 supplemental contract checks, got %d: %s", n, output)
 	}
 	t.Logf("%s", output)
 }
@@ -460,4 +460,26 @@ func TestDarwinPreviewNetworkFramework(t *testing.T) {
 		}
 		t.Logf("Network.framework test-owned loopback: %s (BSD preview only)", report.Status)
 	}
+}
+
+// This portable callback fixture validates the exact initial-pair retry
+// policy, without depending on Darwin kernel scheduling or live sockets.
+func TestDarwinPreviewInitialPairRetry(t *testing.T) {
+	checker := filepath.Join(t.TempDir(), "darwin-initial-pair-retry")
+	compiler, err := exec.LookPath("clang")
+	if err != nil {
+		t.Fatal("Clang is required to test the initial acquisition retry policy")
+	}
+	output, err := exec.Command(compiler, "-std=c11", "-Wall", "-Wextra", "-Werror", "-o", checker, "fixtures/darwin_initial_pair_test.c").CombinedOutput()
+	if err != nil {
+		t.Fatalf("compile initial pair retry fixture: %v: %s", err, output)
+	}
+	output, err = exec.Command(checker).CombinedOutput()
+	if err != nil {
+		t.Fatalf("initial pair retry fixture: %v: %s", err, output)
+	}
+	if n := bytes.Count(output, []byte("PASS ")); n != 35 {
+		t.Fatalf("expected 35 initial pair policy checks, got %d: %s", n, output)
+	}
+	t.Logf("%s", output)
 }

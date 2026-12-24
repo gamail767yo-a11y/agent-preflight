@@ -229,6 +229,9 @@ static int ap_n_parse_with_bsd(const unsigned char *data, size_t len, uint16_t p
     if (len<2*AP_N_HEADER || ap_n_le32(data+len-AP_N_HEADER)!=AP_N_HEADER)
         AP_N_RETURN(AP_N_VETO, "footer_layout");
     const unsigned char *last=data+len-AP_N_HEADER;
+    // An impossible footer count or zero-count/nonempty header is a
+    // malformed view, not retryable snapshot movement.
+    if (ap_n_le32(last+4)>AP_N_MAX_ROWS) AP_N_RETURN(AP_N_VETO, "footer_count_limit");
     if (ap_n_le32(last+4)!=count ||
         ap_n_le64(last+8)!=ap_n_le64(data+8) ||
         ap_n_le64(last+16)!=ap_n_le64(data+16)) AP_N_RETURN(AP_N_UNSTABLE, "epoch_unstable");
@@ -313,13 +316,17 @@ static int ap_n_parse_with_bsd(const unsigned char *data, size_t len, uint16_t p
             bsd->rows>bsd->count || bsd->rows>bsd->capacity ||
             (bsd->rows && (!bsd->items || !bsd->keys || !bsd->ids)))
             AP_N_RETURN(AP_N_VETO, "reconcile_inventory_invalid");
-        if (bsd->pcb_epoch!=ap_n_le64(data+8) ||
-            bsd->socket_epoch!=ap_n_le64(data+16))
-            AP_N_RETURN(AP_N_VETO, "reconcile_epoch_mismatch");
         if (!prefix_ok) AP_N_RETURN(AP_N_VETO, "reconcile_prefix_mismatch");
         if (bsd->count>count || bsd->rows>rows ||
             (size_t)(count-bsd->count)!=rows-bsd->rows)
             AP_N_RETURN(AP_N_VETO, "reconcile_count_mismatch");
+        // All structural, pertinent-row, identity, prefix and count checks
+        // passed. A mismatch in only the cross-view epoch is acquisition
+        // incoherence, not proof of conflict or consistency; initial callers
+        // may reacquire both views, final callers still return changed.
+        if (bsd->pcb_epoch!=ap_n_le64(data+8) ||
+            bsd->socket_epoch!=ap_n_le64(data+16))
+            AP_N_RETURN(AP_N_UNSTABLE, "reconcile_epoch_mismatch");
         *observed_socket_generation=socket_gen;
         AP_N_RETURN(AP_N_CONSISTENT, "reconciled_bsd_deficit");
     }
