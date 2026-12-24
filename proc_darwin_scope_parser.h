@@ -96,6 +96,16 @@ static int ap_n_endpoint(uint32_t family, unsigned flags, const unsigned char *a
     return 0;
 }
 
+#ifdef AP_TEST_SCOPE_DIAGNOSTIC
+#include <stdio.h>
+#define AP_N_RETURN(result, code) do { \
+    fprintf(stderr,"AP_SCOPE_DIAG n_%s %u %zu %zu %d\n",code,count,rows,found,(int)(result)); \
+    return (result); \
+} while (0)
+#else
+#define AP_N_RETURN(result, code) do { return (result); } while (0)
+#endif
+
 /* Returns AP_N_CONSISTENT only when the supplemental observation is
  * structurally complete according to the known profile and does not
  * contradict the already-selected BSD candidate. This is not a positive
@@ -109,35 +119,36 @@ static int ap_n_parse(const unsigned char *data, size_t len, uint16_t port,
     const unsigned char *rec[6];
     size_t off=AP_N_HEADER, rows=0, found=0;
     uint64_t socket_gen=0;
-    if (!observed_socket_generation) return AP_N_VETO;
+    uint32_t count=0;
+    if (!observed_socket_generation) AP_N_RETURN(AP_N_VETO, "no_output");
     *observed_socket_generation=0;
     if (!data || !port || (ipv6!=0 && ipv6!=1) ||
         len<AP_N_HEADER || len>AP_N_MAX_TABLE ||
-        ap_n_le32(data)!=AP_N_HEADER) return AP_N_VETO;
+        ap_n_le32(data)!=AP_N_HEADER) AP_N_RETURN(AP_N_VETO, "header_layout");
     if (expected && (!expected->id || !expected->pcb_generation ||
         ap_n_endpoint(expected->family,expected->flags,expected->address,ipv6)!=1))
-        return AP_N_VETO;
-    uint32_t count=ap_n_le32(data+4);
-    if (count>AP_N_MAX_ROWS) return AP_N_VETO;
-    if (count==0) return len==AP_N_HEADER && !expected ? AP_N_CONSISTENT : AP_N_VETO;
+        AP_N_RETURN(AP_N_VETO, "invalid_expected");
+    count=ap_n_le32(data+4);
+    if (count>AP_N_MAX_ROWS) AP_N_RETURN(AP_N_VETO, "count_limit");
+    if (count==0) AP_N_RETURN(len==AP_N_HEADER && !expected ? AP_N_CONSISTENT : AP_N_VETO, "empty_header");
     if (len<2*AP_N_HEADER || ap_n_le32(data+len-AP_N_HEADER)!=AP_N_HEADER)
-        return AP_N_VETO;
+        AP_N_RETURN(AP_N_VETO, "footer_layout");
     const unsigned char *last=data+len-AP_N_HEADER;
     if (ap_n_le32(last+4)!=count ||
         ap_n_le64(last+8)!=ap_n_le64(data+8) ||
-        ap_n_le64(last+16)!=ap_n_le64(data+16)) return AP_N_UNSTABLE;
+        ap_n_le64(last+16)!=ap_n_le64(data+16)) AP_N_RETURN(AP_N_UNSTABLE, "epoch_unstable");
     size_t end=len-AP_N_HEADER;
 
     /* Require exact complete groups in the published BSD order; any other
      * provider layout, count underflow/overflow, malformed kind or missing
      * padding is unclassifiable, not safely irrelevant. */
     while (off<end) {
-        if (++rows>count || rows>AP_N_MAX_ROWS) return AP_N_VETO;
+        if (++rows>count || rows>AP_N_MAX_ROWS) AP_N_RETURN(AP_N_VETO, "row_overcount");
         for (size_t j=0;j<6;j++) {
             const size_t aligned=((size_t)sizes[j]+7u)&~(size_t)7u;
             if (end-off<aligned ||
                 ap_n_le32(data+off)!=sizes[j] ||
-                ap_n_le32(data+off+4)!=kinds[j]) return AP_N_VETO;
+                ap_n_le32(data+off+4)!=kinds[j]) AP_N_RETURN(AP_N_VETO, "group_layout");
             rec[j]=data+off;
             off+=aligned;
         }
@@ -146,12 +157,12 @@ static int ap_n_parse(const unsigned char *data, size_t len, uint16_t port,
         int sameid=expected && id==expected->id;
         uint16_t local=ap_n_be16(ip+18);
         if (local!=port) {
-            if (sameid) return AP_N_VETO;
+            if (sameid) AP_N_RETURN(AP_N_VETO, "selected_wrong_port");
             continue;
         }
         uint32_t family=ap_n_le32(so+40), flags=ip[44];
         int hit=ap_n_endpoint(family,flags,ip+64,ipv6);
-        if (hit<0 || (sameid && hit!=1)) return AP_N_VETO;
+        if (hit<0 || (sameid && hit!=1)) AP_N_RETURN(AP_N_VETO, "endpoint_unclear");
         if (!hit) continue;
         uint16_t peer=ap_n_be16(ip+16);
         uint32_t state=ap_n_le32(tcp+36);
@@ -163,29 +174,31 @@ static int ap_n_parse(const unsigned char *data, size_t len, uint16_t port,
             ap_n_le16(so+16)!=AP_N_STREAM ||
             ap_n_le32(so+36)!=AP_N_TCP_PROTO ||
             ap_n_le32(so+100)!=0 ||
-            state>AP_N_MAX_STATE) return AP_N_VETO;
+            state>AP_N_MAX_STATE) AP_N_RETURN(AP_N_VETO, "relevant_metadata");
         if (state!=AP_N_LISTEN) {
             /* A known nonlistener with an actual peer cannot itself be a
              * listener. A missing peer or contradictory same socket ID
              * remains unclear (important for incomplete userland records). */
-            if (state<2 || !peer || ap_n_zero(ip+48,16) || sameid) return AP_N_VETO;
+            if (state<2 || !peer || ap_n_zero(ip+48,16) || sameid) AP_N_RETURN(AP_N_VETO, "relevant_nonlistener");
             continue;
         }
         if (peer || !ap_n_zero(ip+48,16) || !expected || !sameid || ++found!=1)
-            return AP_N_VETO;
+            AP_N_RETURN(AP_N_VETO, "unmatched_listener");
         socket_gen=row_socket_gen;
         if (pcb_gen!=expected->pcb_generation ||
             ap_n_le32(so+64)!=expected->uid ||
             family!=expected->family || flags!=expected->flags ||
-            memcmp(ip+64,expected->address,16)!=0) return AP_N_VETO;
+            memcmp(ip+64,expected->address,16)!=0) AP_N_RETURN(AP_N_VETO, "selected_mismatch");
     }
     /* Apple's count can include stopping PCBs; this supplemental veto
      * intentionally refuses even that known undercount. It trades a
      * conservative unknown for never assuming omitted rows irrelevant. */
-    if (off!=end || rows!=count || found!=(expected ? 1u : 0u))
-        return AP_N_VETO;
+    if (off!=end) AP_N_RETURN(AP_N_VETO, "tail_incomplete");
+    if (rows!=count) AP_N_RETURN(AP_N_VETO, "row_count_mismatch");
+    if (found!=(expected ? 1u : 0u)) AP_N_RETURN(AP_N_VETO, "selected_missing");
     *observed_socket_generation=socket_gen;
-    return AP_N_CONSISTENT;
+    AP_N_RETURN(AP_N_CONSISTENT, "consistent");
 }
+#undef AP_N_RETURN
 
 #endif

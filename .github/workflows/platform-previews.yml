@@ -74,7 +74,15 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          go test -json -count=1 ./... > "$RUNNER_TEMP/darwin-tests.json" || { cat "$RUNNER_TEMP/darwin-tests.json"; exit 1; }
+          if ! go test -json -count=1 ./... > "$RUNNER_TEMP/darwin-tests.json"; then
+            cat "$RUNNER_TEMP/darwin-tests.json"
+            # Do not convert a failing normal result into a pass. A separate
+            # test-build-only rerun emits bounded aggregate counts/predicate
+            # codes; it does not print raw kernel rows or process evidence.
+            AP_SCOPE_DIAGNOSTIC_TEST=1 CGO_CFLAGS="-O2 -g -DAP_TEST_SCOPE_DIAGNOSTIC=1" \
+              go test -count=1 -v -run '^TestDarwinPreviewFixture$' . || true
+            exit 1
+          fi
           python3 scripts/check_native_events.py "$RUNNER_TEMP/darwin-tests.json" \
             --suite TestDarwinPreviewFixture --minimum-subtests 27 \
             --required-pass TestDarwinPreviewParser --required-pass TestDarwinPreviewScopeParser \

@@ -70,15 +70,35 @@ static int same_socket(const struct selected_socket *a, const struct selected_so
 // Internal retry status is only a transport/snapshot inconsistency before any
 // candidate evidence is returned. Never retry a final ambiguous/unknown owner.
 #define AP_TABLE_UNSTABLE (-7)
+#ifdef AP_TEST_SCOPE_DIAGNOSTIC
+// Test-build-only scalar diagnostics. Never output epochs, IDs, ports,
+// addresses, paths, raw records, or process metadata.
+static uint64_t ap_diag_bsd_gen, ap_diag_bsd_sogen;
+static int ap_diag_bsd_stable;
+#define AP_BSD_MARK(first, nrows, code) do { \
+    ap_diag_bsd_gen=(first).xig_gen; \
+    ap_diag_bsd_sogen=(first).xig_sogen; \
+    ap_diag_bsd_stable=1; \
+    fprintf(stderr,"AP_SCOPE_DIAG bsd_snapshot %u %zu 0 %d\n",(first).xig_count,(nrows),(int)(code)); \
+} while (0)
+#define AP_BSD_RESET() do { ap_diag_bsd_stable=0; } while (0)
+#define AP_SCOPE_MARK(code,a,b,c,d) do { fprintf(stderr,"AP_SCOPE_DIAG %s %u %u %u %d\n",code,(unsigned)(a),(unsigned)(b),(unsigned)(c),(int)(d)); } while (0)
+#else
+#define AP_BSD_MARK(first,nrows,code) do { } while (0)
+#define AP_BSD_RESET() do { } while (0)
+#define AP_SCOPE_MARK(code,a,b,c,d) do { } while (0)
+#endif
+
 static int parse_table(const unsigned char *data, size_t len, uint16_t port, int ipv6, struct selected_socket *out) {
     int status = AP_SCOPE_UNKNOWN, ambiguous = 0, possible = 0, owner_unknown = 0;
     struct xinpgen first, last;
     size_t off, rows = 0, found = 0;
+    AP_BSD_RESET();
     if (!data || !out || len < sizeof(first) || len > AP_MAX_TABLE) goto end;
     memcpy(&first, data, sizeof(first));
     if (first.xig_len != sizeof(first) || first.xig_count > AP_MAX_ROWS) goto end;
     // XNU returns only the header when there are zero PCBs.
-    if (first.xig_count == 0 && len == sizeof(first)) { status = AP_NO_LISTENER; goto end; }
+    if (first.xig_count == 0 && len == sizeof(first)) { status = AP_NO_LISTENER; AP_BSD_MARK(first,rows,status); goto end; }
     off = sizeof(first);
     for (; off < len;) {
         uint32_t record_len;
@@ -100,6 +120,7 @@ static int parse_table(const unsigned char *data, size_t len, uint16_t port, int
             else if (owner_unknown) status = AP_OWNER_UNKNOWN;
             else if (found == 0) status = AP_NO_LISTENER;
             else status = AP_OK;
+            AP_BSD_MARK(first,rows,status);
             goto end;
         }
         if (record_len != sizeof(struct xtcpcb64) || ++rows > AP_MAX_ROWS) goto end;
@@ -126,19 +147,27 @@ static int parse_table(const unsigned char *data, size_t len, uint16_t port, int
         found++;
     }
 end:
+    AP_SCOPE_MARK("bsd_result",0,0,0,status);
     return status;
 }
 
 static int table_once(uint16_t port, int ipv6, struct selected_socket *out) {
     size_t len = 0;
     if (sysctlbyname("net.inet.tcp.pcblist64", NULL, &len, NULL, 0) ||
-        len < sizeof(struct xinpgen) || len > AP_MAX_TABLE) return AP_SCOPE_UNKNOWN;
+        len < sizeof(struct xinpgen) || len > AP_MAX_TABLE) {
+        AP_SCOPE_MARK("bsd_size",0,0,0,AP_SCOPE_UNKNOWN);
+        return AP_SCOPE_UNKNOWN;
+    }
     size_t cap = len;
     unsigned char *data = malloc(cap);
-    if (!data) return AP_SCOPE_UNKNOWN;
+    if (!data) {
+        AP_SCOPE_MARK("bsd_alloc",0,0,0,AP_SCOPE_UNKNOWN);
+        return AP_SCOPE_UNKNOWN;
+    }
     int status = AP_SCOPE_UNKNOWN;
     if (sysctlbyname("net.inet.tcp.pcblist64", data, &len, NULL, 0)) {
         if (errno == ENOMEM) status = AP_TABLE_UNSTABLE;
+        AP_SCOPE_MARK("bsd_fetch",0,0,0,status);
     } else if (len <= cap) {
         status = parse_table(data, len, port, ipv6, out);
     }
@@ -167,10 +196,10 @@ static int n_scope_once(uint16_t port, int ipv6, const struct selected_socket *s
                         uint64_t *scope_generation) {
     if (!scope_generation) return AP_N_VETO;
     *scope_generation=0;
-    if (!n_profile()) return AP_N_VETO;
+    if (!n_profile()) { AP_SCOPE_MARK("n_profile",0,0,0,AP_N_VETO); return AP_N_VETO; }
     size_t len=0;
     if (sysctlbyname("net.inet.tcp.pcblist_n",NULL,&len,NULL,0) ||
-        len<AP_N_HEADER || len>AP_N_MAX_TABLE) return AP_N_VETO;
+        len<AP_N_HEADER || len>AP_N_MAX_TABLE) { AP_SCOPE_MARK("n_size",0,0,0,AP_N_VETO); return AP_N_VETO; }
     const size_t cap=len;
     unsigned char *data=malloc(cap);
     if (!data) return AP_N_VETO;
@@ -187,8 +216,14 @@ static int n_scope_once(uint16_t port, int ipv6, const struct selected_socket *s
     if (sysctlbyname("net.inet.tcp.pcblist_n",data,&len,NULL,0)) {
         if (errno==ENOMEM) status=AP_N_UNSTABLE;
     } else if (len<=cap) {
+#ifdef AP_TEST_SCOPE_DIAGNOSTIC
+        if (len>=AP_N_HEADER && ap_n_le32(data)==AP_N_HEADER)
+            AP_SCOPE_MARK("n_epochs_equal",ap_diag_bsd_stable,
+                ap_diag_bsd_gen==ap_n_le64(data+8),ap_diag_bsd_sogen==ap_n_le64(data+16),0);
+#endif
         status=ap_n_parse(data,len,port,ipv6,selected ? &expected : NULL,scope_generation);
     }
+    AP_SCOPE_MARK("n_result",0,0,0,status);
     free(data);
     return status;
 }
