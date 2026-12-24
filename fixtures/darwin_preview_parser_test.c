@@ -40,6 +40,44 @@ static void expect(const char *name, size_t n, int status) {
     printf("PASS %s\n",name);
 }
 
+static void expect_inventory(const char *name,size_t n,int valid,size_t rows) {
+    struct ap_n_bsd_row items[2];
+    struct ap_n_bsd_key keys[2];
+    uint64_t ids[2];
+    struct ap_n_bsd_inventory inv={.items=items,.keys=keys,.ids=ids,.capacity=2};
+    struct selected_socket selected;
+    int status=parse_table_inventory(data,n,34567,0,&selected,&inv);
+    if(status!=AP_OK || inv.valid!=valid ||
+       (valid && (inv.rows!=rows || inv.count!=head.xig_count ||
+        inv.pcb_epoch!=head.xig_gen || inv.socket_epoch!=head.xig_sogen ||
+        inv.items[0].id!=1 || inv.items[0].pcb_generation!=5 ||
+        inv.items[0].port!=34567 || inv.items[0].peer!=0 ||
+        inv.items[0].family!=AF_INET || inv.items[0].flags!=INP_IPV4 ||
+        inv.items[0].state!=TCPS_LISTEN || inv.items[0].type!=SOCK_STREAM ||
+        inv.items[0].protocol!=IPPROTO_TCP || inv.items[0].uid!=geteuid() ||
+        inv.items[0].address[12]!=127 || inv.items[0].address[15]!=1 ||
+        !ap_n_zero(inv.items[0].foreign,16)))){
+        fprintf(stderr,"%s: unexpected normalized inventory\n",name);exit(1);
+    }
+    if(valid && rows==2 && (inv.items[1].state!=TCPS_ESTABLISHED ||
+        inv.items[1].peer!=12345 || inv.items[1].port!=34568 ||
+        inv.items[1].foreign[12]!=127 || inv.items[1].foreign[15]!=2 ||
+        inv.items[1].pcb_generation!=6 || inv.items[1].id!=2)){
+        fprintf(stderr,"%s: second row normalization mismatch\n",name);exit(1);
+    }
+    printf("PASS %s\n",name);
+}
+static void make_second_connected(void) {
+    head.xig_count=tail.xig_count=2;
+    second.xt_inpcb.inp_lport=htons(34568);
+    second.xt_inpcb.inp_fport=htons(12345);
+    second.xt_inpcb.inp_gencnt=6;
+    second.xt_inpcb.xi_socket.xso_so=2;
+    second.t_state=TCPS_ESTABLISHED;
+    uint32_t peer=htonl(0x7f000002);
+    memcpy(&second.xt_inpcb.in6p_faddr.s6_addr[12],&peer,sizeof(peer));
+}
+
 int main(void) {
     reset(); expect("valid-zero-inner-length",encode(1,1),AP_OK);
     reset(); first.xt_inpcb.xi_len=sizeof(first.xt_inpcb);expect("valid-explicit-inner-length",encode(1,1),AP_OK);
@@ -60,5 +98,10 @@ int main(void) {
     reset(); first.xt_inpcb.xi_socket.xso_so=0;expect("opaque-id-missing",encode(1,1),AP_OWNER_UNKNOWN);
     reset(); head.xig_count=0;expect("zero-header-only",encode(0,0),AP_NO_LISTENER);
     reset(); expect("nonzero-header-only",encode(0,0),AP_SCOPE_UNKNOWN);
+    reset();expect_inventory("primary SDK normalization",encode(1,1),1,1);
+    reset();head.xig_count=tail.xig_count=2;expect_inventory("primary known-count deficit",encode(1,1),1,1);
+    reset();make_second_connected();expect_inventory("primary unrelated connected normalization",encode(2,1),1,2);
+    reset();make_second_connected();second.xt_inpcb.inp_gencnt=5;expect_inventory("primary duplicate generation invalidates proof",encode(2,1),0,0);
+    reset();make_second_connected();second.xt_inpcb.xi_socket.xso_so=1;expect_inventory("primary duplicate ID invalidates proof",encode(2,1),0,0);
     return 0;
 }

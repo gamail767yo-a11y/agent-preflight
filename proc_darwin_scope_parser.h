@@ -3,6 +3,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 
 /*
@@ -35,6 +36,81 @@ struct ap_n_expected {
     uint32_t uid, family, flags;
     unsigned char address[16];
 };
+
+/* Normalized *entire observed BSD prefix* used only to explain a deficit
+ * in the supplemental view. No global endpoint/owner authority follows.
+ * No raw pointer is dereferenced or exported. Socketless rows are allowed
+ * only with a nonzero unique PCB generation and matching normalized fields;
+ * an applicable socketless listener still vetoes in the usual parser. */
+struct ap_n_bsd_row {
+    uint64_t id, pcb_generation;
+    uint32_t uid, family, flags, type, protocol, state;
+    uint16_t port, peer;
+    unsigned char address[16], foreign[16];
+};
+struct ap_n_bsd_key {
+    uint64_t pcb_generation, id;
+};
+struct ap_n_bsd_inventory {
+    struct ap_n_bsd_row *items;
+    struct ap_n_bsd_key *keys;
+    uint64_t *ids;
+    size_t capacity, rows;
+    uint32_t count;
+    uint64_t pcb_epoch, socket_epoch;
+    int valid;
+};
+
+static int ap_n_key_cmp(const void *a,const void *b) {
+    uint64_t x=((const struct ap_n_bsd_key *)a)->pcb_generation;
+    uint64_t y=((const struct ap_n_bsd_key *)b)->pcb_generation;
+    return x<y ? -1 : x>y;
+}
+static int ap_n_u64_cmp(const void *a,const void *b) {
+    uint64_t x=*(const uint64_t *)a,y=*(const uint64_t *)b;
+    return x<y ? -1 : x>y;
+}
+/* Only a stable independently parsed BSD table may be finalized. Nonzero,
+ * unique PCB generations prevent equal-looking or duplicate prefix records
+ * from standing in for a missing PCB. */
+static inline int ap_n_bsd_finish(struct ap_n_bsd_inventory *view) {
+    if (!view || view->count>AP_N_MAX_ROWS || view->rows>view->count ||
+        view->rows>view->capacity || view->rows>AP_N_MAX_ROWS ||
+        (view->rows && (!view->items || !view->keys || !view->ids))) return 0;
+    for (size_t i=0;i<view->rows;i++) {
+        const struct ap_n_bsd_row *row=&view->items[i];
+        if (!row->pcb_generation || row->pcb_generation>view->pcb_epoch) return 0;
+        view->keys[i]=(struct ap_n_bsd_key){row->pcb_generation,row->id};
+        view->ids[i]=row->id;
+    }
+    if (view->rows>1) {
+        qsort(view->keys,view->rows,sizeof(*view->keys),ap_n_key_cmp);
+        qsort(view->ids,view->rows,sizeof(*view->ids),ap_n_u64_cmp);
+    }
+    for (size_t i=1;i<view->rows;i++) {
+        if (view->keys[i-1].pcb_generation==view->keys[i].pcb_generation) return 0;
+        if (view->ids[i] && view->ids[i-1]==view->ids[i]) return 0;
+    }
+    return 1;
+}
+static int ap_n_bsd_prefix_match(const struct ap_n_bsd_row *a,
+                                 const struct ap_n_bsd_row *b) {
+    return a->id==b->id && a->pcb_generation==b->pcb_generation &&
+        a->uid==b->uid && a->family==b->family && a->flags==b->flags &&
+        a->type==b->type && a->protocol==b->protocol && a->state==b->state &&
+        a->port==b->port && a->peer==b->peer &&
+        memcmp(a->address,b->address,16)==0 && memcmp(a->foreign,b->foreign,16)==0;
+}
+static int ap_n_duplicate_bsd_key(const struct ap_n_bsd_inventory *view,
+                                  uint64_t gen,uint64_t id) {
+    struct ap_n_bsd_key key={gen,id};
+    if (!view->rows) return 0;
+    const struct ap_n_bsd_key *found=bsearch(&key,view->keys,view->rows,
+                                            sizeof(*view->keys),ap_n_key_cmp);
+    // A nonzero duplicate generation or socket identity may be a duplicate
+    // BSD group rather than an independent provider. Veto conservatively.
+    return found || (id && bsearch(&id,view->ids,view->rows,sizeof(*view->ids),ap_n_u64_cmp));
+}
 
 static uint16_t ap_n_le16(const unsigned char *p) {
     return (uint16_t)((uint16_t)p[0] | ((uint16_t)p[1] << 8));
@@ -106,12 +182,28 @@ static int ap_n_endpoint(uint32_t family, unsigned flags, const unsigned char *a
 #define AP_N_RETURN(result, code) do { return (result); } while (0)
 #endif
 
+static struct ap_n_bsd_row ap_n_decode_bsd_row(const unsigned char *ip,
+                                              const unsigned char *so,
+                                              const unsigned char *tcp) {
+    struct ap_n_bsd_row row={
+        .id=ap_n_le64(so+8), .pcb_generation=ap_n_le64(ip+28),
+        .uid=ap_n_le32(so+64), .family=ap_n_le32(so+40), .flags=ip[44],
+        .type=ap_n_le16(so+16), .protocol=ap_n_le32(so+36),
+        .state=ap_n_le32(tcp+36), .port=ap_n_be16(ip+18),
+        .peer=ap_n_be16(ip+16)
+    };
+    memcpy(row.address,ip+64,16);
+    memcpy(row.foreign,ip+48,16);
+    return row;
+}
+
 /* Returns AP_N_CONSISTENT only when the supplemental observation is
  * structurally complete according to the known profile and does not
  * contradict the already-selected BSD candidate. This is not a positive
  * authority and does not imply no alternative provider exists. */
-static int ap_n_parse(const unsigned char *data, size_t len, uint16_t port,
+static int ap_n_parse_with_bsd(const unsigned char *data, size_t len, uint16_t port,
                       int ipv6, const struct ap_n_expected *expected,
+                      const struct ap_n_bsd_inventory *bsd,
                       uint64_t *observed_socket_generation) {
     static const uint32_t kinds[]={16,1,2,4,8,32};
     static const uint32_t sizes[]={AP_N_INPCB,AP_N_SOCKET,AP_N_RCVBUF,
@@ -120,6 +212,9 @@ static int ap_n_parse(const unsigned char *data, size_t len, uint16_t port,
     size_t off=AP_N_HEADER, rows=0, found=0;
     uint64_t socket_gen=0;
     uint32_t count=0;
+    int prefix_ok=bsd && bsd->valid && bsd->count<=AP_N_MAX_ROWS &&
+        bsd->rows<=bsd->count && bsd->rows<=bsd->capacity &&
+        (!bsd->rows || (bsd->items && bsd->keys && bsd->ids));
     if (!observed_socket_generation) AP_N_RETURN(AP_N_VETO, "no_output");
     *observed_socket_generation=0;
     if (!data || !port || (ipv6!=0 && ipv6!=1) ||
@@ -153,6 +248,20 @@ static int ap_n_parse(const unsigned char *data, size_t len, uint16_t port,
             off+=aligned;
         }
         const unsigned char *ip=rec[0], *so=rec[1], *tcp=rec[5];
+        // The XNU emitter writes BSD groups first, then the snapshotted
+        // registered userland provider groups. Compare every BSD row in
+        // its emitted order, not just the selected socket or row count.
+        if (prefix_ok) {
+            struct ap_n_bsd_row normalized=ap_n_decode_bsd_row(ip,so,tcp);
+            if (rows<=bsd->rows) {
+                if (!ap_n_bsd_prefix_match(&bsd->items[rows-1],&normalized))
+                    prefix_ok=0;
+            } else if (ap_n_duplicate_bsd_key(bsd,normalized.pcb_generation,normalized.id)) {
+                // An extra group cannot replace an omitted provider group
+                // by simply duplicating a previously observed BSD record.
+                prefix_ok=0;
+            }
+        }
         uint64_t id=ap_n_le64(so+8);
         int sameid=expected && id==expected->id;
         uint16_t local=ap_n_be16(ip+18);
@@ -190,15 +299,40 @@ static int ap_n_parse(const unsigned char *data, size_t len, uint16_t port,
             family!=expected->family || flags!=expected->flags ||
             memcmp(ip+64,expected->address,16)!=0) AP_N_RETURN(AP_N_VETO, "selected_mismatch");
     }
-    /* Apple's count can include stopping PCBs; this supplemental veto
-     * intentionally refuses even that known undercount. It trades a
-     * conservative unknown for never assuming omitted rows irrelevant. */
+    /* A complete supplemental table follows the original strict path.
+     * A deficit may be explained ONLY by an independent, stable same-epoch
+     * BSD table whose fully observed prefix matches exactly, with every
+     * supplemental extra group accounted for by the header difference.
+     * XNU counts dead/stopping PCBs, while its emitters omit them; the
+     * count difference alone is never sufficient. No hidden/unregistered
+     * provider completeness or atomic routing is asserted. */
     if (off!=end) AP_N_RETURN(AP_N_VETO, "tail_incomplete");
-    if (rows!=count) AP_N_RETURN(AP_N_VETO, "row_count_mismatch");
     if (found!=(expected ? 1u : 0u)) AP_N_RETURN(AP_N_VETO, "selected_missing");
+    if (rows!=count) {
+        if (!bsd || !bsd->valid || bsd->count>AP_N_MAX_ROWS ||
+            bsd->rows>bsd->count || bsd->rows>bsd->capacity ||
+            (bsd->rows && (!bsd->items || !bsd->keys || !bsd->ids)))
+            AP_N_RETURN(AP_N_VETO, "reconcile_inventory_invalid");
+        if (bsd->pcb_epoch!=ap_n_le64(data+8) ||
+            bsd->socket_epoch!=ap_n_le64(data+16))
+            AP_N_RETURN(AP_N_VETO, "reconcile_epoch_mismatch");
+        if (!prefix_ok) AP_N_RETURN(AP_N_VETO, "reconcile_prefix_mismatch");
+        if (bsd->count>count || bsd->rows>rows ||
+            (size_t)(count-bsd->count)!=rows-bsd->rows)
+            AP_N_RETURN(AP_N_VETO, "reconcile_count_mismatch");
+        *observed_socket_generation=socket_gen;
+        AP_N_RETURN(AP_N_CONSISTENT, "reconciled_bsd_deficit");
+    }
     *observed_socket_generation=socket_gen;
     AP_N_RETURN(AP_N_CONSISTENT, "consistent");
 }
 #undef AP_N_RETURN
+
+// Standalone parser fixtures without a BSD inventory retain strict behavior.
+static inline int ap_n_parse(const unsigned char *data, size_t len, uint16_t port,
+                             int ipv6, const struct ap_n_expected *expected,
+                             uint64_t *observed_socket_generation) {
+    return ap_n_parse_with_bsd(data,len,port,ipv6,expected,NULL,observed_socket_generation);
+}
 
 #endif

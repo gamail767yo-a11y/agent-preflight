@@ -66,6 +66,48 @@ static void version(const char *v,size_t len,int status){
 #define V4(name,stmt,status) do{size_t n=reset(1);stmt;run(name,n,0,&want4,status);}while(0)
 #define TWO(name,stmt,status) do{size_t n=reset(2);stmt;run(name,n,0,&want4,status);}while(0)
 
+/* Independently constructed normalized BSD prefix; never call the _n
+ * decoder to fabricate expected BSD fields. */
+static struct ap_n_bsd_row primary_rows[3];
+static struct ap_n_bsd_key primary_keys[3];
+static uint64_t primary_ids[3];
+static struct ap_n_bsd_inventory primary;
+static struct ap_n_bsd_row primary_row(const struct ap_n_expected *e) {
+    struct ap_n_bsd_row r={.id=e->id,.pcb_generation=e->pcb_generation,
+        .uid=e->uid,.family=e->family,.flags=e->flags,.type=1,.protocol=6,
+        .state=1,.port=PORT,.peer=0};
+    memcpy(r.address,e->address,16);
+    return r;
+}
+static size_t reconciled_fixture(void) {
+    size_t n=reset(3);
+    // Header counts one omitted BSD PCB plus one extra provider; body has
+    // exact two visible BSD rows and one complete extra group.
+    le32(data+4,4);le32(data+n-AP_N_HEADER+4,4);
+    struct ap_n_expected extra=want6;
+    extra.id=9000;extra.pcb_generation=90;
+    make_row(2,&extra);be16(row(2)+18,PORT+1);
+    memset(&primary,0,sizeof(primary));
+    primary.items=primary_rows;primary.keys=primary_keys;primary.ids=primary_ids;
+    primary.capacity=3;primary.rows=2;primary.count=3;primary.pcb_epoch=100;primary.socket_epoch=120;
+    primary_rows[0]=primary_row(&want4);primary_rows[1]=primary_row(&want6);
+    primary.valid=ap_n_bsd_finish(&primary);
+    if(!primary.valid){fputs("failed constructing independent BSD prefix\n",stderr);exit(1);}
+    return n;
+}
+static void run_reconciled(const char *name,size_t len,const struct ap_n_expected *e,int status) {
+    uint64_t generation=999;
+    int result=ap_n_parse_with_bsd(data,len,PORT,0,e,&primary,&generation);
+    uint64_t want_gen=status==AP_N_CONSISTENT && e ? 70 : 0;
+    if(result!=status || generation!=want_gen){
+        fprintf(stderr,"%s: result=%d wanted=%d generation=%llu wanted=%llu\n",name,result,status,
+          (unsigned long long)generation,(unsigned long long)want_gen);
+        exit(1);
+    }
+    cases++;printf("PASS %s\n",name);
+}
+#define REC(name,stmt,status) do{size_t n=reconciled_fixture();stmt;run_reconciled(name,n,&want4,status);}while(0)
+
 int main(void) {
     size_t n;
     V4("valid exact IPv4",,AP_N_CONSISTENT);
@@ -160,6 +202,55 @@ int main(void) {
        ap_n_parse(data,n,PORT,2,&want4,&gen)!=AP_N_VETO || gen ||
        ap_n_parse(data,n,PORT,0,&want4,NULL)!=AP_N_VETO) return 1;
     cases++;puts("PASS invalid parser inputs");
+    REC("explained BSD deficit with exact prefix and one extra",,AP_N_CONSISTENT);
+    REC("unexplained count mismatch despite equal selected row",le32(data+4,5);le32(data+n-AP_N_HEADER+4,5),AP_N_VETO);
+    REC("prefix order mismatch",make_row(0,&want6);make_row(1,&want4),AP_N_VETO);
+    REC("unrelated prefix UID mismatch",le32(sock(1)+64,600),AP_N_VETO);
+    REC("unrelated prefix PCB generation mismatch",le64(row(1)+28,52),AP_N_VETO);
+    REC("unrelated prefix socket ID mismatch",le64(sock(1)+8,1100),AP_N_VETO);
+    REC("unrelated prefix local port mismatch",be16(row(1)+18,PORT+1),AP_N_VETO);
+    REC("unrelated prefix peer port mismatch",be16(row(1)+16,1234),AP_N_VETO);
+    REC("unrelated prefix local address mismatch",row(1)[79]=2,AP_N_VETO);
+    REC("unrelated prefix foreign address mismatch",row(1)[63]=1,AP_N_VETO);
+    REC("unrelated prefix TCP state mismatch",le32(tcp(1)+36,4),AP_N_VETO);
+    REC("unrelated prefix family mismatch",le32(sock(1)+40,2),AP_N_VETO);
+    REC("unrelated prefix flags mismatch",row(1)[44]=3,AP_N_VETO);
+    REC("unrelated prefix type mismatch",le16(sock(1)+16,2),AP_N_VETO);
+    REC("unrelated prefix protocol mismatch",le32(sock(1)+36,17),AP_N_VETO);
+    REC("invalid primary snapshot",primary.valid=0,AP_N_VETO);
+    REC("primary PCB epoch differs",primary.pcb_epoch++,AP_N_VETO);
+    REC("primary socket epoch differs",primary.socket_epoch++,AP_N_VETO);
+    REC("primary count exceeds supplemental",primary.count=5,AP_N_VETO);
+    REC("primary row count exceeds capacity",primary.rows=4,AP_N_VETO);
+    REC("primary missing sorted ID proof",primary.ids=NULL,AP_N_VETO);
+    REC("primary missing normalized row proof",primary.items=NULL,AP_N_VETO);
+    REC("duplicate BSD generation in extra provider",le64(row(2)+28,want6.pcb_generation),AP_N_VETO);
+    REC("duplicate BSD ID in extra provider",le64(sock(2)+8,want6.id),AP_N_VETO);
+    REC("duplicate unrelated BSD row in extra provider",make_row(2,&want6),AP_N_VETO);
+    REC("alternate relevant listener despite matching prefix",make_row(2,&want4);le64(sock(2)+8,9000);le64(row(2)+28,90),AP_N_VETO);
+    REC("relevant selected filter despite matching prefix",le32(sock(0)+100,8),AP_N_VETO);
+    REC("unknown extra record kind despite matching prefix",le32(row(2)+4,64),AP_N_VETO);
+    REC("complete supplemental view preserves original independent decision",le32(data+4,3);le32(data+n-AP_N_HEADER+4,3);primary.valid=0,AP_N_CONSISTENT);
+    // The primary inventory finalizer must never certify duplicated or
+    // unbounded identity. Zero ID is allowed only as a socketless marker.
+    n=reconciled_fixture();primary_rows[1].pcb_generation=primary_rows[0].pcb_generation;
+    primary.valid=ap_n_bsd_finish(&primary);
+    run_reconciled("duplicate primary PCB generation",n,&want4,AP_N_VETO);
+    n=reconciled_fixture();primary_rows[1].id=primary_rows[0].id;
+    primary.valid=ap_n_bsd_finish(&primary);
+    run_reconciled("duplicate primary socket identity",n,&want4,AP_N_VETO);
+    n=reconciled_fixture();primary_rows[1].pcb_generation=0;
+    primary.valid=ap_n_bsd_finish(&primary);
+    run_reconciled("missing primary PCB generation",n,&want4,AP_N_VETO);
+    n=reconciled_fixture();primary_rows[1].pcb_generation=101;
+    primary.valid=ap_n_bsd_finish(&primary);
+    run_reconciled("future primary PCB generation",n,&want4,AP_N_VETO);
+    n=reset(1);be16(row(0)+18,PORT+1);le32(data+4,3);le32(data+n-AP_N_HEADER+4,3);
+    memset(&primary,0,sizeof(primary));primary.count=2;primary.pcb_epoch=100;primary.socket_epoch=120;
+    primary.valid=ap_n_bsd_finish(&primary);
+    run_reconciled("no BSD rows with accounted excluded rows and unrelated provider",n,NULL,AP_N_CONSISTENT);
+    n=reset(1);le32(data+4,3);le32(data+n-AP_N_HEADER+4,3);
+    run_reconciled("no BSD rows cannot hide a relevant provider",n,NULL,AP_N_VETO);
     printf("%u supplemental parser assertions evaluated PASS\n",cases);
-    return cases==77 ? 0 : 1;
+    return cases==112 ? 0 : 1;
 }

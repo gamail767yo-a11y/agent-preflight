@@ -89,16 +89,55 @@ static int ap_diag_bsd_stable;
 #define AP_SCOPE_MARK(code,a,b,c,d) do { } while (0)
 #endif
 
-static int parse_table(const unsigned char *data, size_t len, uint16_t port, int ipv6, struct selected_socket *out) {
+static int capture_bsd_row(struct ap_n_bsd_inventory *view, size_t index,
+                           const struct xtcpcb64 *record) {
+    if (!view || !view->items || index>=view->capacity || index>=AP_N_MAX_ROWS)
+        return 0;
+    const struct xinpcb64 *pcb=&record->xt_inpcb;
+    const struct xsocket64 *so=&pcb->xi_socket;
+    if ((pcb->xi_len!=0 && pcb->xi_len!=sizeof(*pcb)) ||
+        !pcb->inp_gencnt || (uint32_t)record->t_state>AP_N_MAX_STATE)
+        return 0;
+    // Socketless BSD records are not owner evidence; they may participate
+    // only through a nonzero unique PCB generation and exact all-field match.
+    if (so->xso_so) {
+        if (so->xso_len!=sizeof(*so)) return 0;
+    } else if (so->xso_len || so->so_type || so->xso_protocol ||
+               so->xso_family || so->so_uid) return 0;
+    struct ap_n_bsd_row row={
+        .id=so->xso_so,.pcb_generation=pcb->inp_gencnt,
+        .uid=so->so_uid,.family=(uint32_t)so->xso_family,
+        .flags=pcb->inp_vflag,.type=(uint32_t)so->so_type,
+        .protocol=(uint32_t)so->xso_protocol,.state=(uint32_t)record->t_state,
+        .port=ntohs(pcb->inp_lport),.peer=ntohs(pcb->inp_fport)
+    };
+    memcpy(row.address,&pcb->in6p_laddr,16);
+    memcpy(row.foreign,&pcb->in6p_faddr,16);
+    view->items[index]=row;
+    return 1;
+}
+
+static int parse_table_inventory(const unsigned char *data, size_t len, uint16_t port, int ipv6,
+                                 struct selected_socket *out, struct ap_n_bsd_inventory *view) {
     int status = AP_SCOPE_UNKNOWN, ambiguous = 0, possible = 0, owner_unknown = 0;
     struct xinpgen first, last;
     size_t off, rows = 0, found = 0;
+    int inventory_ok=view && view->items && view->keys && view->ids;
+    if (view) { view->valid=0; view->rows=0; }
     AP_BSD_RESET();
     if (!data || !out || len < sizeof(first) || len > AP_MAX_TABLE) goto end;
     memcpy(&first, data, sizeof(first));
     if (first.xig_len != sizeof(first) || first.xig_count > AP_MAX_ROWS) goto end;
     // XNU returns only the header when there are zero PCBs.
-    if (first.xig_count == 0 && len == sizeof(first)) { status = AP_NO_LISTENER; AP_BSD_MARK(first,rows,status); goto end; }
+    if (first.xig_count == 0 && len == sizeof(first)) {
+        status=AP_NO_LISTENER;
+        if (inventory_ok) {
+            view->count=0; view->pcb_epoch=first.xig_gen; view->socket_epoch=first.xig_sogen;
+            view->valid=ap_n_bsd_finish(view);
+        }
+        AP_BSD_MARK(first,rows,status);
+        goto end;
+    }
     off = sizeof(first);
     for (; off < len;) {
         uint32_t record_len;
@@ -120,6 +159,13 @@ static int parse_table(const unsigned char *data, size_t len, uint16_t port, int
             else if (owner_unknown) status = AP_OWNER_UNKNOWN;
             else if (found == 0) status = AP_NO_LISTENER;
             else status = AP_OK;
+            if (inventory_ok) {
+                view->count=first.xig_count;
+                view->rows=rows;
+                view->pcb_epoch=first.xig_gen;
+                view->socket_epoch=first.xig_sogen;
+                view->valid=ap_n_bsd_finish(view);
+            }
             AP_BSD_MARK(first,rows,status);
             goto end;
         }
@@ -127,6 +173,8 @@ static int parse_table(const unsigned char *data, size_t len, uint16_t port, int
         struct xtcpcb64 row;
         memcpy(&row, data + off, sizeof(row));
         off += sizeof(row);
+        if (inventory_ok && !capture_bsd_row(view,rows-1,&row))
+            inventory_ok=0;
         if (row.t_state != TCPS_LISTEN || ntohs(row.xt_inpcb.inp_lport) != port) continue;
         const struct xinpcb64 *pcb = &row.xt_inpcb;
         const struct xsocket64 *so = &pcb->xi_socket;
@@ -151,7 +199,15 @@ end:
     return status;
 }
 
-static int table_once(uint16_t port, int ipv6, struct selected_socket *out) {
+// Existing standalone BSD parser fixtures intentionally supply no inventory.
+static inline int parse_table(const unsigned char *data,size_t len,uint16_t port,
+                              int ipv6,struct selected_socket *out) {
+    return parse_table_inventory(data,len,port,ipv6,out,NULL);
+}
+
+static int table_once(uint16_t port, int ipv6, struct selected_socket *out,
+                      struct ap_n_bsd_inventory *view) {
+    if (view) { view->valid=0;view->rows=0; }
     size_t len = 0;
     if (sysctlbyname("net.inet.tcp.pcblist64", NULL, &len, NULL, 0) ||
         len < sizeof(struct xinpgen) || len > AP_MAX_TABLE) {
@@ -169,7 +225,7 @@ static int table_once(uint16_t port, int ipv6, struct selected_socket *out) {
         if (errno == ENOMEM) status = AP_TABLE_UNSTABLE;
         AP_SCOPE_MARK("bsd_fetch",0,0,0,status);
     } else if (len <= cap) {
-        status = parse_table(data, len, port, ipv6, out);
+        status = parse_table_inventory(data, len, port, ipv6, out, view);
     }
     free(data);
     return status;
@@ -193,7 +249,7 @@ static int n_profile(void) {
 }
 
 static int n_scope_once(uint16_t port, int ipv6, const struct selected_socket *selected,
-                        uint64_t *scope_generation) {
+                        const struct ap_n_bsd_inventory *view, uint64_t *scope_generation) {
     if (!scope_generation) return AP_N_VETO;
     *scope_generation=0;
     if (!n_profile()) { AP_SCOPE_MARK("n_profile",0,0,0,AP_N_VETO); return AP_N_VETO; }
@@ -221,7 +277,7 @@ static int n_scope_once(uint16_t port, int ipv6, const struct selected_socket *s
             AP_SCOPE_MARK("n_epochs_equal",ap_diag_bsd_stable,
                 ap_diag_bsd_gen==ap_n_le64(data+8),ap_diag_bsd_sogen==ap_n_le64(data+16),0);
 #endif
-        status=ap_n_parse(data,len,port,ipv6,selected ? &expected : NULL,scope_generation);
+        status=ap_n_parse_with_bsd(data,len,port,ipv6,selected ? &expected : NULL,view,scope_generation);
     }
     AP_SCOPE_MARK("n_result",0,0,0,status);
     free(data);
@@ -229,10 +285,10 @@ static int n_scope_once(uint16_t port, int ipv6, const struct selected_socket *s
 }
 
 static int n_scope_initial(uint16_t port, int ipv6, const struct selected_socket *selected,
-                           uint64_t *scope_generation) {
+                           const struct ap_n_bsd_inventory *view, uint64_t *scope_generation) {
     int status=AP_N_UNSTABLE;
     for (int attempt=0;attempt<3 && status==AP_N_UNSTABLE;attempt++)
-        status=n_scope_once(port,ipv6,selected,scope_generation);
+        status=n_scope_once(port,ipv6,selected,view,scope_generation);
     return status;
 }
 
@@ -297,22 +353,38 @@ static int observe_cwd(int pid, struct ap_observation *out) {
 int ap_probe(uint16_t port, int ipv6, struct ap_observation *out) {
     memset(out, 0, sizeof(*out));
     struct selected_socket selected, last_socket;
+    struct ap_n_bsd_inventory view={0};
+    view.capacity=AP_N_MAX_ROWS;
+    view.items=malloc(view.capacity*sizeof(*view.items));
+    view.keys=malloc(view.capacity*sizeof(*view.keys));
+    view.ids=malloc(view.capacity*sizeof(*view.ids));
+    if (!view.items || !view.keys || !view.ids) {
+        free(view.items);free(view.keys);free(view.ids);
+        return AP_SCOPE_UNKNOWN;
+    }
+    int *pids=NULL;
     int result = AP_TABLE_UNSTABLE;
     for (int attempt=0; attempt<3 && result==AP_TABLE_UNSTABLE; attempt++) {
-        result = table_once(port, ipv6, &selected);
+        result = table_once(port, ipv6, &selected, &view);
     }
     uint64_t scope_generation=0, last_scope_generation=0;
     if (result == AP_NO_LISTENER) {
         // Absence in BSD is not all-provider absence. Even this reason is
         // permitted only when the extra view is consistent.
-        return n_scope_initial(port,ipv6,NULL,&scope_generation)==AP_N_CONSISTENT ?
+        result=n_scope_initial(port,ipv6,NULL,&view,&scope_generation)==AP_N_CONSISTENT ?
             AP_NO_LISTENER : AP_SCOPE_UNKNOWN;
+        goto end;
     }
-    if (result != AP_OK) return result == AP_TABLE_UNSTABLE ? AP_SCOPE_UNKNOWN : result;
-    if (n_scope_initial(port,ipv6,&selected,&scope_generation)!=AP_N_CONSISTENT)
-        return AP_SCOPE_UNKNOWN;
-    int *pids = calloc(AP_MAX_PROCS, sizeof(int));
-    if (!pids) return AP_OWNER_UNKNOWN;
+    if (result != AP_OK) {
+        if (result==AP_TABLE_UNSTABLE) result=AP_SCOPE_UNKNOWN;
+        goto end;
+    }
+    if (n_scope_initial(port,ipv6,&selected,&view,&scope_generation)!=AP_N_CONSISTENT) {
+        result=AP_SCOPE_UNKNOWN;
+        goto end;
+    }
+    pids = calloc(AP_MAX_PROCS, sizeof(int));
+    if (!pids) { result=AP_OWNER_UNKNOWN; goto end; }
     int count = proc_listpids(PROC_UID_ONLY, geteuid(), pids, AP_MAX_PROCS * sizeof(int));
     int pid = 0, fd = -1, remaining = AP_MAX_FDS, seen_self = 0;
     uint64_t start = 0;
@@ -355,8 +427,8 @@ int ap_probe(uint16_t port, int ipv6, struct ap_observation *out) {
     result = AP_CHANGED;
     if (get_bsd(pid, &b1) != 1 || process_start(&b1) != start || fd_match(pid, fd, &selected, port, ipv6) != 1) goto end;
     if (!observe_cwd(pid, out)) { result = AP_CWD_UNKNOWN; goto end; }
-    if (table_once(port, ipv6, &last_socket) != AP_OK || !same_socket(&selected, &last_socket) ||
-        n_scope_once(port,ipv6,&last_socket,&last_scope_generation)!=AP_N_CONSISTENT ||
+    if (table_once(port, ipv6, &last_socket, &view) != AP_OK || !same_socket(&selected, &last_socket) ||
+        n_scope_once(port,ipv6,&last_socket,&view,&last_scope_generation)!=AP_N_CONSISTENT ||
         !scope_generation || scope_generation!=last_scope_generation ||
         fd_match(pid, fd, &selected, port, ipv6) != 1 || get_bsd(pid, &b2) != 1 || process_start(&b2) != start) goto end;
     out->pid = pid;
@@ -368,5 +440,8 @@ int ap_probe(uint16_t port, int ipv6, struct ap_observation *out) {
     result = AP_OK;
 end:
     free(pids);
+    free(view.items);
+    free(view.keys);
+    free(view.ids);
     return result;
 }

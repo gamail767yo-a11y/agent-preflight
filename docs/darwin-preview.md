@@ -29,9 +29,17 @@ FD/CWD work. Exact local address, port, family, flags, UID, opaque socket ID,
 PCB generation and a separate stable socket generation must agree. Missing
 or unmatched relevant rows, duplicate identity, malformed layout, inconsistent
 family/state/peer data, generation changes, permission failures, or any
-relevant nonzero filter/divert flags return unknown. Incomplete count
-(even a dead-PCB exclusion) is deliberately rejected rather than assumed
-irrelevant. Known non-listening flows need valid scope and actual peer evidence
+relevant nonzero filter/divert flags return unknown. A supplemental count
+deficit is rejected unless the independently observed stable BSD table
+has the same PCB and socket epochs, its entire ordered normalized prefix
+matches (including unique nonzero PCB generations, nonzero socket IDs
+when present, endpoint/peer and state, family, flags, type, protocol and
+UID), and the number of remaining supplemental groups exactly equals the
+difference in the two header counts. Reused nonzero primary identities
+or generations in the suffix veto. This explains XNU's omission of
+dead/stopping BSD PCBs without blindly accepting missing provider groups.
+Every relevant row, including the supplemental suffix, is still checked.
+No cross-stack absence or full routing claim follows from reconciliation. Known non-listening flows need valid scope and actual peer evidence
 to be ignored. Global unrelated semantic rows are not interpreted as owner
 identities; unknown structural records anywhere veto.
 
@@ -88,10 +96,10 @@ line/environment reads, privilege escalation, or process termination occur.
 
 The tests use only synthetic local Git worktrees and disposable local listener
 children. TestDarwinPreviewFixture requires real native execution and 27 cases;
-TestDarwinPreviewParser independently constructs 19 malformed/valid ABI-record
+TestDarwinPreviewParser independently constructs 24 malformed/valid ABI-record
 cases without inspecting live sockets. TestDarwinPreviewScopeParser compiles
-the supplemental byte decoder with 77 synthetic framing, identity, veto,
-release-profile and bounds assertions; exhaustive truncated valid-snapshot
+the supplemental byte decoder with 112 synthetic framing, identity, veto,
+release-profile and bounds assertions (including exact-prefix and provider-count reconciliation); exhaustive truncated valid-snapshot
 prefixes must not produce consistency. TestDarwinPreviewEvidenceScope guards
 the explicit preview marker. TestDarwinPreviewNetworkFramework starts only
 a disposable literal-loopback listener and checks its own connection

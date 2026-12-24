@@ -324,8 +324,8 @@ func TestDarwinPreviewParser(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parser fixture: %v: %s", err, output)
 	}
-	if n := bytes.Count(output, []byte("PASS ")); n != 19 {
-		t.Fatalf("expected 19 parser contract checks, got %d: %s", n, output)
+	if n := bytes.Count(output, []byte("PASS ")); n != 24 {
+		t.Fatalf("expected 24 parser contract checks, got %d: %s", n, output)
 	}
 	t.Logf("%s", output)
 }
@@ -363,8 +363,8 @@ func TestDarwinPreviewScopeParser(t *testing.T) {
 	if err != nil {
 		t.Fatalf("supplemental parser fixture: %v: %s", err, output)
 	}
-	if n := bytes.Count(output, []byte("PASS ")); n != 77 {
-		t.Fatalf("expected 77 supplemental contract checks, got %d: %s", n, output)
+	if n := bytes.Count(output, []byte("PASS ")); n != 112 {
+		t.Fatalf("expected 112 supplemental contract checks, got %d: %s", n, output)
 	}
 	t.Logf("%s", output)
 }
