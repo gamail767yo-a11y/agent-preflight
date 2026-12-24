@@ -2,7 +2,7 @@
 
 **[▶ Watch the short video walkthrough (MP4)](https://github.com/gamail767yo-a11y/agent-preflight/releases/download/v0.2.0/agent-preflight-cinematic.mp4)**
 
-[**Try the no-install proof demo**](https://gamail767yo-a11y.github.io/agent-preflight/) · [**Download v0.2.0**](https://github.com/gamail767yo-a11y/agent-preflight/releases/tag/v0.2.0)
+[**Try the no-install proof demo**](https://gamail767yo-a11y.github.io/agent-preflight/) · [**Download v0.2.1 (Linux x86-64)**](https://github.com/gamail767yo-a11y/agent-preflight/releases/tag/v0.2.1)
 
 **Check the checkout evidence for one local dev-server port before opening a preview.**
 
@@ -33,22 +33,16 @@ brew install gamail767yo-a11y/tap/agent-preflight
 agent-preflight --version
 ```
 
-The formula builds from the tagged source. The listener check needs Linux `/proc`; this is not a macOS or Windows port.
+The formula currently builds from the v0.2.0 tagged source and is Linux-only. The latest GitHub release is v0.2.1. The listener check needs Linux `/proc`; this is not a macOS or Windows port.
 
-**Already have Go 1.22+?** Install the Linux CLI by its exact source revision:
+**Already have Go 1.22+?** Use the v0.2.1 source build below. The original v0.2.0 tag has a local module name and is **not** a supported `go install …@v0.2.0` target. The v0.2.1 checkout has the canonical module path; the documented source build was verified in [CI](https://github.com/gamail767yo-a11y/agent-preflight/actions/runs/51381015929).
 
-```sh
-go install github.com/gamail767yo-a11y/agent-preflight/cmd/agent-preflight@5fe3ef394760eacf41a158d044eeb0b145eea32e
-```
-
-Go installs the executable in `GOBIN`, or the `bin` directory in your `GOPATH` (typically `~/go/bin`). Run `agent-preflight --version` from your PATH. This commit fixes the module path only; the CLI reports `0.2.0`. Use the pinned revision: the original `v0.2.0` tag has a local module name and is **not** a supported `go install …@v0.2.0` target.
-
-**No Go compiler?** Download the [Linux x86-64 binary](https://github.com/gamail767yo-a11y/agent-preflight/releases/download/v0.2.0/agent-preflight-linux-x86_64.tar.gz) and [its SHA-256 file](https://github.com/gamail767yo-a11y/agent-preflight/releases/download/v0.2.0/agent-preflight-linux-x86_64.tar.gz.sha256) into an empty directory. Check it with `sha256sum -c agent-preflight-linux-x86_64.tar.gz.sha256`, then extract with `tar -xzf agent-preflight-linux-x86_64.tar.gz` and run `./agent-preflight --version`. This is a public release asset, not an expiring CI artifact.
+**No Go compiler?** Download the [v0.2.1 Linux x86-64 binary](https://github.com/gamail767yo-a11y/agent-preflight/releases/download/v0.2.1/agent-preflight-linux-x86_64.tar.gz) and [its SHA-256 file](https://github.com/gamail767yo-a11y/agent-preflight/releases/download/v0.2.1/agent-preflight-linux-x86_64.tar.gz.sha256) into an empty directory. Check it with `sha256sum -c agent-preflight-linux-x86_64.tar.gz.sha256`, then extract with `tar -xzf agent-preflight-linux-x86_64.tar.gz` and run `./agent-preflight --version`. Expect version `0.2.1`. This is a public Linux release asset, not an expiring CI artifact.
 
 **Build from a checkout instead:**
 
 ```sh
-git clone https://github.com/gamail767yo-a11y/agent-preflight.git
+git clone --branch v0.2.1 https://github.com/gamail767yo-a11y/agent-preflight.git
 cd agent-preflight
 go build -buildvcs=false -o agent-preflight ./cmd/agent-preflight
 ./agent-preflight --project /path/to/your/checkout --port 3000 --format json
@@ -81,7 +75,7 @@ IPv4 and IPv6 checkouts can differ even on the same numeric port. On the IPv4
 path, possible IPv6 wildcard/mapped overlap still returns unknown rather than 
 guessing. The explicit IPv6 path does not fall back to IPv4. No DNS, TCP connection, HTTP request, credentials or browser are
 needed by the diagnostic. It is not a remote client. macOS and Windows
-process lookup are not implemented in this release.
+process lookup are not implemented. Running the Linux version inside WSL can only inspect a server in its accessible Linux environment and network namespace; it is not native Windows process lookup.
 
 ### Try it without your dev server
 
