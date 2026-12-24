@@ -128,6 +128,7 @@ type nativeFixtureReport struct {
 	Status        string `json:"status"`
 	Reason        string `json:"reason"`
 	Endpoint      string `json:"endpoint"`
+	EvidenceScope string `json:"evidence_scope,omitempty"`
 }
 
 type nativeFixtureCLI struct {
@@ -170,7 +171,7 @@ func (fixture nativeFixtureCLI) status(t *testing.T, project string, listenerPor
 		t.Fatalf("parse CLI report: %v (%s; %s)", err, stdout, stderr)
 	}
 	endpoint := net.JoinHostPort("127.0.0.1", strconv.Itoa(listenerPort))
-	if result.SchemaVersion != 1 || result.Status != want || result.Endpoint != endpoint || result.Reason == "" {
+	if result.SchemaVersion != 1 || result.Status != want || result.Endpoint != endpoint || result.Reason == "" || result.EvidenceScope != passiveReportScope {
 		t.Fatalf("unexpected CLI report: %+v; wanted status=%s endpoint=%s", result, want, endpoint)
 	}
 	if reason, known := map[string]string{"match": "same_worktree", "different": "different_worktree"}[want]; known && result.Reason != reason {

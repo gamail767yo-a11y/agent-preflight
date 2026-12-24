@@ -35,6 +35,7 @@ type listenerObservation struct {
 	cwd   string
 	// Native adapters may provide additional identity evidence. Linux leaves these zero.
 	socketGeneration uint64
+	scopeGeneration  uint64
 	cwdDevice        uint64
 	cwdInode         uint64
 }

@@ -33,7 +33,14 @@ func TestRenderJSONHasOnlyDeclaredSafeFields(t *testing.T) {
 			t.Errorf("missing %s", name)
 		}
 	}
-	if len(value) != 4 || value["schema_version"] != float64(1) {
+	wantFields := 4
+	if passiveReportScope != "" {
+		wantFields++
+		if value["evidence_scope"] != passiveReportScope {
+			t.Fatalf("missing explicit preview scope: %#v", value)
+		}
+	}
+	if len(value) != wantFields || value["schema_version"] != float64(1) {
 		t.Fatalf("unexpected schema: %#v", value)
 	}
 }
@@ -243,5 +250,16 @@ func TestRenderRejectsArbitraryNonLoopbackAddress(t *testing.T) {
 	err := Render(&stdout, Result{Port: 4100, Address: "arbitrary-name.invalid", Status: StatusMatch}, "html")
 	if err == nil || stdout.Len() != 0 {
 		t.Fatalf("unguarded report endpoint")
+	}
+}
+
+func TestRenderBSDSpecificReasonRequiresDarwinPreview(t *testing.T) {
+	value := renderObject(t, StatusUnknown, "bsd_listener_not_observed")
+	want := "listener_scope_unknown"
+	if passiveReportScope != "" {
+		want = "bsd_listener_not_observed"
+	}
+	if value["reason"] != want || value["status"] != string(StatusUnknown) {
+		t.Fatal(value)
 	}
 }

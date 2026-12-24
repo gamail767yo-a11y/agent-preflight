@@ -76,7 +76,10 @@ jobs:
           set -euo pipefail
           go test -json -count=1 ./... > "$RUNNER_TEMP/darwin-tests.json" || { cat "$RUNNER_TEMP/darwin-tests.json"; exit 1; }
           python3 scripts/check_native_events.py "$RUNNER_TEMP/darwin-tests.json" \
-            --suite TestDarwinPreviewFixture --minimum-subtests 27 --required-pass TestDarwinPreviewParser --allowed-skip TestNativeFixture
+            --suite TestDarwinPreviewFixture --minimum-subtests 27 \
+            --required-pass TestDarwinPreviewParser --required-pass TestDarwinPreviewScopeParser \
+            --required-pass TestDarwinPreviewEvidenceScope --required-pass TestDarwinPreviewNetworkFramework \
+            --allowed-skip TestNativeFixture
           go vet ./...
       - name: Build and verify exact native preview artifact
         shell: bash
@@ -218,7 +221,7 @@ jobs:
         run: |
           $ErrorActionPreference='Stop'
           $PSNativeCommandUseErrorActionPreference=$false
-          python -B -c "import unittest; s=unittest.defaultTestLoader.discover('.'); r=unittest.TextTestRunner(verbosity=2).run(s); raise SystemExit(0 if r.wasSuccessful() and r.testsRun >= 23 and not r.skipped else 1)"
+          python -B -c "import unittest; s=unittest.defaultTestLoader.discover('.'); r=unittest.TextTestRunner(verbosity=2).run(s); raise SystemExit(0 if r.wasSuccessful() and r.testsRun >= 32 and not r.skipped else 1)"
           if ($LASTEXITCODE -ne 0) { throw 'Cooperative runtime native tests failed or missing' }
           function Assert-AttestationReport($raw,$status,$reason) {
             $r=$raw|ConvertFrom-Json
@@ -236,6 +239,52 @@ jobs:
           $raw='{}' | python -B check_registered.py
           if ($LASTEXITCODE -ne 2) { throw 'Malformed registration did not fail closed' }
           Assert-AttestationReport $raw 'unknown' 'invalid_registration'
+          exit 0
+      - name: Native trusted launcher on disposable local NTFS (distinct contract)
+        shell: pwsh
+        working-directory: preview/windows/cooperative
+        run: |
+          $ErrorActionPreference='Stop'
+          $PSNativeCommandUseErrorActionPreference=$false
+          # Hosted Actions workspace/temp may be ReFS. Do not relax the
+          # prototype's local NTFS-only contract to make tests pass.
+          $drive=[System.IO.DriveInfo]::new($env:SystemDrive + '\')
+          if ($drive.DriveType -ne [System.IO.DriveType]::Fixed -or $drive.DriveFormat -ne 'NTFS') { throw 'No verified local NTFS fixture drive' }
+          $git=(Get-Command git.exe -CommandType Application | Select-Object -First 1).Source
+          if (!$git -or ![IO.Path]::IsPathFullyQualified($git)) { throw 'No trusted absolute Git executable on runner' }
+          # This directory belongs only to a fresh disposable GitHub-hosted VM;
+          # no existing workspace, user repo or remapped volume is touched.
+          $temp=Join-Path $drive.RootDirectory.FullName ('ap-trusted-native-' + [guid]::NewGuid().ToString('N'))
+          if (Test-Path -LiteralPath $temp) { throw 'Fixture path already exists' }
+          $null=New-Item -ItemType Directory -Path $temp
+          $env:TEMP=$temp
+          $env:TMP=$temp
+          $env:TMPDIR=$temp
+          python -B native_trusted_test.py --git $git
+          if ($LASTEXITCODE -ne 0) { throw 'Native trusted launcher tests failed or missing' }
+          # Test one additional direct CLI invocation per loopback family.
+          $repo=Join-Path $temp 'cli-checkout'
+          & $git init --template= -q $repo
+          if ($LASTEXITCODE -ne 0) { throw 'Disposable NTFS Git init failed' }
+          function Assert-TrustedReport($raw,$status,$reason) {
+            $r=$raw|ConvertFrom-Json
+            if ($r.PSObject.Properties.Name.Count -ne 5 -or $r.diagnostic_schema_version -ne 1 -or $r.evidence_kind -ne 'trusted_cooperative_child_context' -or $r.worktree_status -ne 'unknown' -or $r.attestation_status -ne $status -or $r.reason -ne $reason) {
+              throw 'Unexpected trusted child report schema or contract'
+            }
+          }
+          foreach ($family in @('ipv4','ipv6')) {
+            if ($family -eq 'ipv6') { $raw=& python -E -s -S -B trusted_launch.py --project $repo --git $git --ipv6 }
+            else { $raw=& python -E -s -S -B trusted_launch.py --project $repo --git $git }
+            if ($LASTEXITCODE -ne 4) { throw "Expected trusted child exit 4 ($family)" }
+            Assert-TrustedReport $raw 'trusted_child_checkout_context_authenticated' 'authenticated_physical_root_and_child_listener_context'
+            Write-Output $raw
+          }
+          $raw=& python -E -s -S -B trusted_launch.py --project $temp --git $git
+          if ($LASTEXITCODE -ne 2) { throw 'Non-Git local directory did not fail closed' }
+          Assert-TrustedReport $raw 'unknown' 'context_unverified'
+          # Test-owned TemporaryDirectory fixtures are cleaned by test code.
+          # The disposable job VM removes this unique additional CLI fixture
+          # directory on deprovisioning, with no recursive deletion command.
           exit 0
       - name: Archive preview evidence (not a new worktree CLI)
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

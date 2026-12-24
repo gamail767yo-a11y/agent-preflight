@@ -16,6 +16,7 @@ import (
 )
 
 const passivePlatformSupported = true
+const passiveReportScope = ""
 
 const (
 	maxTableBytes = 2 * 1024 * 1024

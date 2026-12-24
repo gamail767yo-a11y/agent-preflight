@@ -19,21 +19,53 @@ process visibility and process start time, and checks the actual cwd vnode
 against its path/device/inode. Git worktree comparison and a second observation
 use the normal project logic. Duplicate candidate socket rows, shared FDs,
 unknown scope, changes, unsupported layout, permission errors and incomplete
-inspection return unknown rather than infer a worktree. The initial table
-read may retry up to three times only on an unstable generation or insufficient
-buffer; an unstable final recheck is a failure. No HTTP requests, process command
+inspection return unknown rather than infer a worktree.
+
+The additional private `net.inet.tcp.pcblist_n` view is a **veto only**:
+a consistent result cannot establish ownership, create a match, or prove that
+all network providers are represented. It checks the independently selected
+BSD candidate against a bounded, known record profile before and after the
+FD/CWD work. Exact local address, port, family, flags, UID, opaque socket ID,
+PCB generation and a separate stable socket generation must agree. Missing
+or unmatched relevant rows, duplicate identity, malformed layout, inconsistent
+family/state/peer data, generation changes, permission failures, or any
+relevant nonzero filter/divert flags return unknown. Incomplete count
+(even a dead-PCB exclusion) is deliberately rejected rather than assumed
+irrelevant. Known non-listening flows need valid scope and actual peer evidence
+to be ignored. Global unrelated semantic rows are not interpreted as owner
+identities; unknown structural records anywhere veto.
+
+The initial BSD and supplemental table reads may retry up to three times only
+on an unstable generation or insufficient buffer; an unstable final recheck
+is a failure. An initial veto or failure is `listener_scope_unknown`; if
+later evidence changes, `listener_changed` is returned. In a consistent
+supplemental snapshot with no BSD row, the result is still **unknown** with
+`bsd_listener_not_observed`, not a global absence claim. The tagged preview's
+JSON includes the optional `evidence_scope: "darwin_bsd_tcp_preview"` marker;
+text and HTML explicitly explain the BSD-only scope. Stable Linux JSON shape
+and the untagged default are unchanged. No HTTP requests, process command
 line/environment reads, privilege escalation, or process termination occur.
 
 ## Explicit limitations
 
-- Apple libproc and the PCB layout are private, changeable SDK/kernel interfaces.
-  Record lengths are validated, but compatible-looking future ABI changes
-  cannot be ruled out. No ABI guarantee on untested releases/architectures.
+- Apple libproc and the PCB layouts are private, changeable SDK/kernel
+  interfaces. The supplemental candidate recognizes the little-endian
+  pack(4) profile described by XNU 11215 and current published XNU, with
+  record sizes measured on Darwin 25.4 ARM64. The runtime profile selector
+  permits Darwin major versions 24 and 25 only; exact native kernel and
+  SDK checks are required for each supported build. Matching sizes and version
+  family do not guarantee compatible semantics. An unrecognized profile
+  returns unknown.
 - The BSD `net.inet.tcp.pcblist64` table does not prove absence of other
   network stacks such as userland/Skywalk flows, system forwarding,
-  virtualization, proxies, or a process in a separate scope. Neither match nor
-  no-listener establishes a statement about such paths. This is a BSD
-  evidence preview, not a general endpoint exclusivity oracle.
+  virtualization, proxies, or a process in a separate scope. The additional
+  `pcblist_n` snapshot includes registered userland network-statistics
+  providers; it is collected before the BSD lock and has no demonstrated
+  atomic all-provider generation or complete-registration guarantee.
+  Neither a match nor no-BSD-observation establishes a statement about other
+  providers or forwarding. This remains a BSD evidence preview, not a
+  general endpoint exclusivity oracle. A public Network.framework API path
+  can use BSD or userland transport; API choice alone proves neither.
 - Same-UID process-list and per-process FD observations are non-atomic; the
   short FD enumeration can race with table growth. Shared FD detection and
   independent observations reduce uncertainty but do not establish complete
@@ -57,13 +89,30 @@ line/environment reads, privilege escalation, or process termination occur.
 The tests use only synthetic local Git worktrees and disposable local listener
 children. TestDarwinPreviewFixture requires real native execution and 27 cases;
 TestDarwinPreviewParser independently constructs 19 malformed/valid ABI-record
-cases without inspecting live sockets. The ordinary Linux-only native fixture
-is expected to skip on Darwin. A short build is not a substitute for native
-integration evidence. The tests must not skip based on IPv6 fixture
-availability.
+cases without inspecting live sockets. TestDarwinPreviewScopeParser compiles
+the supplemental byte decoder with 77 synthetic framing, identity, veto,
+release-profile and bounds assertions; exhaustive truncated valid-snapshot
+prefixes must not produce consistency. TestDarwinPreviewEvidenceScope guards
+the explicit preview marker. TestDarwinPreviewNetworkFramework starts only
+a disposable literal-loopback listener and checks its own connection
+handshake, then checks that the scoped observer cannot falsely match an
+unrelated worktree. This does not prove that Network.framework selected a
+userland stack. A real native alternate-stack fixture must establish the
+actual selected transport before new coverage claims.
+
+The ordinary Linux-only native fixture is expected to skip on Darwin. A short
+build is not a substitute for native integration evidence. The tests must
+not skip based on IPv6 fixture availability. The supplemental revision is
+source-only until native hosted tests pass on exact target OS/architecture
+and independent review is complete. Parser/portable execution cannot certify
+the private Darwin ABI.
 
 Primary implementation references (Apple's published XNU source, not a public
 ABI contract):
 - https://github.com/apple-oss-distributions/xnu/blob/main/bsd/netinet/tcp_subr.c
 - https://github.com/apple-oss-distributions/xnu/blob/main/bsd/netinet/in_pcblist.c
 - https://github.com/apple-oss-distributions/xnu/blob/main/bsd/kern/proc_info.c
+- https://github.com/apple-oss-distributions/xnu/blob/xnu-11215.1.10/bsd/netinet/in_pcb.h
+- https://github.com/apple-oss-distributions/xnu/blob/xnu-11215.1.10/bsd/sys/socketvar.h
+- https://github.com/apple-oss-distributions/xnu/blob/xnu-11215.1.10/bsd/netinet/tcp_var.h
+- https://developer.apple.com/forums/thread/840808 (Apple DTS explanation of Network.framework transport selection)

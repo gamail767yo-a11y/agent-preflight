@@ -1,0 +1,191 @@
+#ifndef AP_DARWIN_SCOPE_PARSER_H
+#define AP_DARWIN_SCOPE_PARSER_H
+
+#include <stddef.h>
+#include <stdint.h>
+#include <string.h>
+
+/*
+ * Veto-only decoder for the private little-endian, pack(4) TCP pcblist_n
+ * profile described by Apple XNU 11215 and current published source, with record
+ * sizes independently measured on Darwin 25.4 ARM64. It does NOT establish
+ * complete provider registration, ownership or routing. The supplemental
+ * observation is never sufficient to produce a match.
+ *
+ * Source (field layout facts, not a stable API):
+ * https://github.com/apple-oss-distributions/xnu/blob/xnu-11215.1.10/bsd/netinet/in_pcb.h
+ * https://github.com/apple-oss-distributions/xnu/blob/xnu-11215.1.10/bsd/sys/socketvar.h
+ * https://github.com/apple-oss-distributions/xnu/blob/xnu-11215.1.10/bsd/netinet/tcp_var.h
+ * https://github.com/apple-oss-distributions/xnu/blob/main/bsd/netinet/in_pcblist.c
+ *
+ * Do not define PRIVATE against installed SDK headers or recreate kernel
+ * pointers. Read bounded bytes, accept only the known record profile, and
+ * reject unknown layouts rather than treating them as unrelated.
+ */
+enum { AP_N_VETO = 0, AP_N_CONSISTENT = 1, AP_N_UNSTABLE = 2 };
+enum { AP_N_HEADER = 24, AP_N_INPCB = 104, AP_N_SOCKET = 104,
+       AP_N_RCVBUF = 32, AP_N_SNDBUF = 32, AP_N_STATS = 136, AP_N_TCP = 204,
+       AP_N_MAX_ROWS = 24000, AP_N_MAX_TABLE = 16 * 1024 * 1024 };
+enum { AP_N_AF_INET = 2, AP_N_AF_INET6 = 30, AP_N_TCP_PROTO = 6,
+       AP_N_STREAM = 1, AP_N_LISTEN = 1, AP_N_MAX_STATE = 10 };
+enum { AP_N_IPV4 = 1, AP_N_IPV6 = 2, AP_N_MAPPED = 4 };
+
+struct ap_n_expected {
+    uint64_t id, pcb_generation;
+    uint32_t uid, family, flags;
+    unsigned char address[16];
+};
+
+static uint16_t ap_n_le16(const unsigned char *p) {
+    return (uint16_t)((uint16_t)p[0] | ((uint16_t)p[1] << 8));
+}
+static uint16_t ap_n_be16(const unsigned char *p) {
+    return (uint16_t)(((uint16_t)p[0] << 8) | (uint16_t)p[1]);
+}
+static uint32_t ap_n_le32(const unsigned char *p) {
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
+        ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+static uint64_t ap_n_le64(const unsigned char *p) {
+    return (uint64_t)ap_n_le32(p) | ((uint64_t)ap_n_le32(p+4) << 32);
+}
+static int ap_n_zero(const unsigned char *p, size_t n) {
+    for (size_t i=0; i<n; i++) if (p[i]) return 0;
+    return 1;
+}
+
+/* This is only a profile selector, not a compatibility guarantee. The
+ * caller must separately validate the exact record layout. */
+static int ap_n_profile_version(const char *version,size_t n) {
+    if (!version || n<7 || n>64 || version[n-1]!=0 ||
+        version[0]!='2' || (version[1]!='4' && version[1]!='5') ||
+        version[2]!='.') return 0;
+    unsigned components=0,digits=0;
+    for (size_t i=3;i<n-1;i++) {
+        if (version[i]>='0' && version[i]<='9') {
+            if (++digits>6) return 0;
+        } else if (version[i]=='.' && digits && components==0) {
+            components++; digits=0;
+        } else return 0;
+    }
+    return components==1 && digits>0;
+}
+
+/* Same deliberately narrow address semantics as the BSD collector. Values
+ * here are Darwin AF numbers, never Linux host constants. */
+static int ap_n_endpoint(uint32_t family, unsigned flags, const unsigned char *a, int ipv6) {
+    int unspecified=ap_n_zero(a,16);
+    int loopback6=ap_n_zero(a,15) && a[15]==1;
+    int mapped=ap_n_zero(a,10) && a[10]==0xff && a[11]==0xff;
+    int loopback4=a[12]==127 && a[13]==0 && a[14]==0 && a[15]==1;
+    int wildcard4=ap_n_zero(a+12,4);
+    if (family==AP_N_AF_INET) {
+        if (flags!=AP_N_IPV4 || !ap_n_zero(a,12)) return -1;
+        return ipv6 ? 0 : (loopback4 || wildcard4);
+    }
+    if (family!=AP_N_AF_INET6 || !(flags&(AP_N_IPV4|AP_N_IPV6)) ||
+        (flags&~(unsigned)(AP_N_IPV4|AP_N_IPV6|AP_N_MAPPED))) return -1;
+    if ((flags&AP_N_MAPPED) && !mapped) return -1;
+    if (!(flags&AP_N_IPV6) && !mapped) return -1;
+    if (ipv6) {
+        if (!(flags&AP_N_IPV6) || mapped) return 0;
+        return loopback6 || unspecified;
+    }
+    if (unspecified || (mapped && (loopback4 || wildcard4)) ||
+        ((flags&AP_N_IPV4) && (loopback4 || wildcard4))) return -1;
+    return 0;
+}
+
+/* Returns AP_N_CONSISTENT only when the supplemental observation is
+ * structurally complete according to the known profile and does not
+ * contradict the already-selected BSD candidate. This is not a positive
+ * authority and does not imply no alternative provider exists. */
+static int ap_n_parse(const unsigned char *data, size_t len, uint16_t port,
+                      int ipv6, const struct ap_n_expected *expected,
+                      uint64_t *observed_socket_generation) {
+    static const uint32_t kinds[]={16,1,2,4,8,32};
+    static const uint32_t sizes[]={AP_N_INPCB,AP_N_SOCKET,AP_N_RCVBUF,
+                                   AP_N_SNDBUF,AP_N_STATS,AP_N_TCP};
+    const unsigned char *rec[6];
+    size_t off=AP_N_HEADER, rows=0, found=0;
+    uint64_t socket_gen=0;
+    if (!observed_socket_generation) return AP_N_VETO;
+    *observed_socket_generation=0;
+    if (!data || !port || (ipv6!=0 && ipv6!=1) ||
+        len<AP_N_HEADER || len>AP_N_MAX_TABLE ||
+        ap_n_le32(data)!=AP_N_HEADER) return AP_N_VETO;
+    if (expected && (!expected->id || !expected->pcb_generation ||
+        ap_n_endpoint(expected->family,expected->flags,expected->address,ipv6)!=1))
+        return AP_N_VETO;
+    uint32_t count=ap_n_le32(data+4);
+    if (count>AP_N_MAX_ROWS) return AP_N_VETO;
+    if (count==0) return len==AP_N_HEADER && !expected ? AP_N_CONSISTENT : AP_N_VETO;
+    if (len<2*AP_N_HEADER || ap_n_le32(data+len-AP_N_HEADER)!=AP_N_HEADER)
+        return AP_N_VETO;
+    const unsigned char *last=data+len-AP_N_HEADER;
+    if (ap_n_le32(last+4)!=count ||
+        ap_n_le64(last+8)!=ap_n_le64(data+8) ||
+        ap_n_le64(last+16)!=ap_n_le64(data+16)) return AP_N_UNSTABLE;
+    size_t end=len-AP_N_HEADER;
+
+    /* Require exact complete groups in the published BSD order; any other
+     * provider layout, count underflow/overflow, malformed kind or missing
+     * padding is unclassifiable, not safely irrelevant. */
+    while (off<end) {
+        if (++rows>count || rows>AP_N_MAX_ROWS) return AP_N_VETO;
+        for (size_t j=0;j<6;j++) {
+            const size_t aligned=((size_t)sizes[j]+7u)&~(size_t)7u;
+            if (end-off<aligned ||
+                ap_n_le32(data+off)!=sizes[j] ||
+                ap_n_le32(data+off+4)!=kinds[j]) return AP_N_VETO;
+            rec[j]=data+off;
+            off+=aligned;
+        }
+        const unsigned char *ip=rec[0], *so=rec[1], *tcp=rec[5];
+        uint64_t id=ap_n_le64(so+8);
+        int sameid=expected && id==expected->id;
+        uint16_t local=ap_n_be16(ip+18);
+        if (local!=port) {
+            if (sameid) return AP_N_VETO;
+            continue;
+        }
+        uint32_t family=ap_n_le32(so+40), flags=ip[44];
+        int hit=ap_n_endpoint(family,flags,ip+64,ipv6);
+        if (hit<0 || (sameid && hit!=1)) return AP_N_VETO;
+        if (!hit) continue;
+        uint16_t peer=ap_n_be16(ip+16);
+        uint32_t state=ap_n_le32(tcp+36);
+        /* Veto all relevant filter or divert flags, including unknown bits,
+         * before classifying a non-listening row. Do not infer from PID. */
+        uint64_t pcb_gen=ap_n_le64(ip+28), row_socket_gen=ap_n_le64(so+76);
+        if (!id || !pcb_gen || !row_socket_gen ||
+            pcb_gen>ap_n_le64(data+8) || row_socket_gen>ap_n_le64(data+16) ||
+            ap_n_le16(so+16)!=AP_N_STREAM ||
+            ap_n_le32(so+36)!=AP_N_TCP_PROTO ||
+            ap_n_le32(so+100)!=0 ||
+            state>AP_N_MAX_STATE) return AP_N_VETO;
+        if (state!=AP_N_LISTEN) {
+            /* A known nonlistener with an actual peer cannot itself be a
+             * listener. A missing peer or contradictory same socket ID
+             * remains unclear (important for incomplete userland records). */
+            if (state<2 || !peer || ap_n_zero(ip+48,16) || sameid) return AP_N_VETO;
+            continue;
+        }
+        if (peer || !ap_n_zero(ip+48,16) || !expected || !sameid || ++found!=1)
+            return AP_N_VETO;
+        socket_gen=row_socket_gen;
+        if (pcb_gen!=expected->pcb_generation ||
+            ap_n_le32(so+64)!=expected->uid ||
+            family!=expected->family || flags!=expected->flags ||
+            memcmp(ip+64,expected->address,16)!=0) return AP_N_VETO;
+    }
+    /* Apple's count can include stopping PCBs; this supplemental veto
+     * intentionally refuses even that known undercount. It trades a
+     * conservative unknown for never assuming omitted rows irrelevant. */
+    if (off!=end || rows!=count || found!=(expected ? 1u : 0u))
+        return AP_N_VETO;
+    *observed_socket_generation=socket_gen;
+    return AP_N_CONSISTENT;
+}
+
+#endif

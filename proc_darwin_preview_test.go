@@ -3,6 +3,7 @@
 package preflight
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -11,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -250,7 +252,7 @@ func TestDarwinPreviewFixture(t *testing.T) {
 			stdout, stderr, exit := fixture.raw(t, tc.project, a.port, "json", "--address", "::1")
 			var report nativeFixtureReport
 			if exit != tc.exit || len(stderr) != 0 || json.Unmarshal(stdout, &report) != nil ||
-				report.Status != tc.status || report.Endpoint != net.JoinHostPort("::1", strconv.Itoa(a.port)) {
+				report.Status != tc.status || report.Endpoint != net.JoinHostPort("::1", strconv.Itoa(a.port)) || report.EvidenceScope != passiveReportScope {
 				t.Fatalf("unexpected IPv6 result; exit %d, report %s, stderr %s", exit, stdout, stderr)
 			}
 		}
@@ -259,8 +261,8 @@ func TestDarwinPreviewFixture(t *testing.T) {
 	t.Run("single IPv6 report never quietly falls back to IPv4", func(t *testing.T) {
 		s, _, exit := fixture.raw(t, fixture.a, a.port, "json", "--address", "::1")
 		var report nativeFixtureReport
-		if exit != 2 || json.Unmarshal(s, &report) != nil || report.Reason != "no_listener" ||
-			report.Endpoint != net.JoinHostPort("::1", strconv.Itoa(a.port)) {
+		if exit != 2 || json.Unmarshal(s, &report) != nil || report.Reason != "bsd_listener_not_observed" ||
+			report.Endpoint != net.JoinHostPort("::1", strconv.Itoa(a.port)) || report.EvidenceScope != passiveReportScope {
 			t.Fatalf("incorrect fallback or loss of selected endpoint: %d %s", exit, s)
 		}
 	})
@@ -326,4 +328,136 @@ func TestDarwinPreviewParser(t *testing.T) {
 		t.Fatalf("expected 19 parser contract checks, got %d: %s", n, output)
 	}
 	t.Logf("%s", output)
+}
+
+// Only the explicitly tagged Darwin preview labels its BSD-specific evidence.
+// The general Linux JSON shape and existing reason remain unchanged.
+func TestDarwinPreviewEvidenceScope(t *testing.T) {
+	for _, status := range []Status{StatusMatch, StatusDifferent, StatusUnknown} {
+		report := renderObject(t, status, "bsd_listener_not_observed")
+		if report["evidence_scope"] != "darwin_bsd_tcp_preview" {
+			t.Fatalf("missing preview scope: %#v", report)
+		}
+		for _, format := range []string{"text", "html"} {
+			rendered := renderString(t, status, "bsd_listener_not_observed", format)
+			if !bytes.Contains([]byte(rendered), []byte("experimental Darwin BSD TCP evidence only")) {
+				t.Fatalf("missing BSD-only explanation for %s", format)
+			}
+		}
+	}
+}
+
+// Compile the same portable supplemental decoder as the native collector,
+// without querying any socket table or assuming the private ABI succeeded.
+func TestDarwinPreviewScopeParser(t *testing.T) {
+	checker := filepath.Join(t.TempDir(), "darwin-scope-parser")
+	compiler, err := exec.LookPath("clang")
+	if err != nil {
+		t.Fatal("Clang is required to test the Darwin supplemental parser")
+	}
+	output, err := exec.Command(compiler, "-std=c11", "-Wall", "-Wextra", "-Werror", "-o", checker, "fixtures/darwin_scope_parser_test.c").CombinedOutput()
+	if err != nil {
+		t.Fatalf("compile supplemental parser fixture: %v: %s", err, output)
+	}
+	output, err = exec.Command(checker).CombinedOutput()
+	if err != nil {
+		t.Fatalf("supplemental parser fixture: %v: %s", err, output)
+	}
+	if n := bytes.Count(output, []byte("PASS ")); n != 77 {
+		t.Fatalf("expected 77 supplemental contract checks, got %d: %s", n, output)
+	}
+	t.Logf("%s", output)
+}
+
+// This own listener verifies the actual Network.framework API path; it is
+// not a claim that Network.framework selected the userland stack. Its
+// transport may still be BSD. A scoped match or an honest unknown are
+// permitted, but the unrelated worktree must never be reported as a match.
+func TestDarwinPreviewNetworkFramework(t *testing.T) {
+	if testing.Short() {
+		t.Skip("native Network.framework integration disabled by -short")
+	}
+	fixture := buildNativeFixture(t)
+	helper := filepath.Join(t.TempDir(), "own-nw-listener")
+	compiler, err := exec.LookPath("clang")
+	if err != nil {
+		t.Fatal("Clang and Network.framework SDK required")
+	}
+	output, err := exec.Command(compiler, "-fblocks", "-framework", "Network", "-o", helper, "fixtures/darwin_network_framework_listener.c").CombinedOutput()
+	if err != nil {
+		t.Fatalf("compile Network.framework fixture: %v: %s", err, output)
+	}
+	cmd := exec.Command(helper)
+	cmd.Dir = fixture.a
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		_ = stdin.Close()
+		done := make(chan error, 1)
+		go func() { done <- cmd.Wait() }()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Errorf("Network.framework fixture exit: %v", err)
+			}
+		case <-time.After(5 * time.Second):
+			// Only the test-owned child started above may be stopped.
+			_ = cmd.Process.Kill()
+			<-done
+			t.Error("Network.framework fixture teardown timed out")
+		}
+	}()
+	ready := make(chan string, 1)
+	go func() {
+		line, _ := bufio.NewReader(stdout).ReadString('\n')
+		ready <- line
+	}()
+	var port int
+	select {
+	case line := <-ready:
+		port, err = strconv.Atoi(strings.TrimSpace(line))
+		if err != nil || port < 1 || port > 65535 {
+			t.Fatal("Network.framework listener did not report an ephemeral port")
+		}
+	case <-time.After(8 * time.Second):
+		t.Fatal("Network.framework listener readiness timed out")
+	}
+	// Only the fixture verifies a handshake to the exact test-owned endpoint.
+	// The Agent Preflight executable still remains passive.
+	conn, err := net.DialTimeout("tcp4", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)), 3*time.Second)
+	if err != nil {
+		t.Fatalf("test-owned Network.framework handshake failed: %v", err)
+	}
+	_ = conn.Close()
+	for _, tc := range []struct {
+		project, candidate string
+	}{{fixture.a, "match"}, {fixture.b, "different"}} {
+		stdout, stderr, exit := fixture.raw(t, tc.project, port, "json")
+		var report nativeFixtureReport
+		if len(stderr) != 0 || json.Unmarshal(stdout, &report) != nil ||
+			report.SchemaVersion != 1 || report.Reason == "" || report.EvidenceScope != passiveReportScope ||
+			report.Endpoint != net.JoinHostPort("127.0.0.1", strconv.Itoa(port)) {
+			t.Fatalf("invalid scoped fixture report: %d %s", exit, stdout)
+		}
+		if report.Status == "unknown" {
+			if exit != 2 || report.Reason == "no_listener" || report.Reason == "project_unknown" || report.Reason == "invalid_input" || report.Reason == "unsupported_platform" {
+				t.Fatalf("unscoped absence or wrong unknown exit: %d %s", exit, stdout)
+			}
+		} else {
+			wantExit := map[string]int{"match": 0, "different": 1}[tc.candidate]
+			if report.Status != tc.candidate || exit != wantExit {
+				t.Fatalf("incorrect worktree direction: %d %s", exit, stdout)
+			}
+		}
+		t.Logf("Network.framework test-owned loopback: %s (BSD preview only)", report.Status)
+	}
 }

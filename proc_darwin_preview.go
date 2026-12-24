@@ -12,6 +12,7 @@ import (
 )
 
 const passivePlatformSupported = true
+const passiveReportScope = "darwin_bsd_tcp_preview"
 
 // This source-only preview deliberately requires an explicit build tag. It
 // verifies BSD TCP metadata using Darwin's private, changeable SDK interfaces.
@@ -33,12 +34,15 @@ func probeListenerAddress(port int, address string) (listenerObservation, string
 	switch status {
 	case C.AP_OK:
 		cwd := C.GoString(&out.cwd[0])
+		if out.n_scope_generation == 0 {
+			return listenerObservation{}, "listener_scope_unknown"
+		}
 		if !usablePath(cwd) || !filepath.IsAbs(cwd) || out.cwd_inode == 0 || out.socket_id == 0 || out.generation == 0 || out.start == 0 || out.pid <= 0 {
 			return listenerObservation{}, "listener_cwd_unknown"
 		}
-		return listenerObservation{pid: int(out.pid), uid: uint32(out.uid), inode: uint64(out.socket_id), start: uint64(out.start), cwd: cwd, socketGeneration: uint64(out.generation), cwdDevice: uint64(out.cwd_device), cwdInode: uint64(out.cwd_inode)}, ""
+		return listenerObservation{pid: int(out.pid), uid: uint32(out.uid), inode: uint64(out.socket_id), start: uint64(out.start), cwd: cwd, socketGeneration: uint64(out.generation), scopeGeneration: uint64(out.n_scope_generation), cwdDevice: uint64(out.cwd_device), cwdInode: uint64(out.cwd_inode)}, ""
 	case C.AP_NO_LISTENER:
-		return listenerObservation{}, "no_listener"
+		return listenerObservation{}, "bsd_listener_not_observed"
 	case C.AP_AMBIGUOUS:
 		return listenerObservation{}, "listener_ambiguous"
 	case C.AP_OWNER_UNKNOWN:

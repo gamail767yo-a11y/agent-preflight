@@ -64,6 +64,7 @@ func TestCheckRejectsAllIdentityChangesDuringObservedRace(t *testing.T) {
 		{"new PID", func(o *listenerObservation) { o.pid++ }},
 		{"same PID new start time", func(o *listenerObservation) { o.start++ }},
 		{"different inode", func(o *listenerObservation) { o.inode++ }},
+		{"different supplemental socket generation", func(o *listenerObservation) { o.scopeGeneration++ }},
 		{"uid change", func(o *listenerObservation) { o.uid++ }},
 		{"cwd change", func(o *listenerObservation) { o.cwd += "-moved" }},
 	}

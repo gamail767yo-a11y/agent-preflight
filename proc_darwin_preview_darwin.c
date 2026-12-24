@@ -1,6 +1,7 @@
 //go:build darwin && cgo && preflight_darwin_preview
 
 #include "proc_darwin_preview.h"
+#include "proc_darwin_scope_parser.h"
 #include <sys/types.h>
 #include <sys/socket.h>
 #include <sys/socketvar.h>
@@ -20,9 +21,9 @@
 #include <time.h>
 #include <unistd.h>
 
-// No kernel layout is reproduced here: use SDK declarations and reject an
-// unexpected record size or inconsistent snapshot. Opaque IDs are never
-// dereferenced, rendered, or shared. Private Darwin interfaces may change.
+// The primary BSD collector uses SDK declarations. The supplemental _n
+// veto decoder uses one explicitly bounded private byte profile and cannot
+// establish ownership. Opaque IDs are never dereferenced or exposed.
 #define AP_MAX_TABLE (16u * 1024u * 1024u)
 #define AP_MAX_PROCS 16384
 #define AP_MAX_FDS 120000
@@ -145,6 +146,61 @@ static int table_once(uint16_t port, int ipv6, struct selected_socket *out) {
     return status;
 }
 
+/* The same known private byte profile is described in XNU sources for
+ * Darwin 24 (macOS 15) and 25 (macOS 26). Runtime native verification is
+ * still required on each target. Unrecognized major versions and malformed
+ * release strings do not silently select a layout. */
+static int n_profile(void) {
+#if !defined(__x86_64__) && !defined(__arm64__) && !defined(__aarch64__)
+    return 0;
+#else
+    char version[64];
+    memset(version,0,sizeof(version));
+    size_t n=sizeof(version);
+    if (sysctlbyname("kern.osrelease",version,&n,NULL,0) || n>sizeof(version))
+        return 0;
+    return ap_n_profile_version(version,n);
+#endif
+}
+
+static int n_scope_once(uint16_t port, int ipv6, const struct selected_socket *selected,
+                        uint64_t *scope_generation) {
+    if (!scope_generation) return AP_N_VETO;
+    *scope_generation=0;
+    if (!n_profile()) return AP_N_VETO;
+    size_t len=0;
+    if (sysctlbyname("net.inet.tcp.pcblist_n",NULL,&len,NULL,0) ||
+        len<AP_N_HEADER || len>AP_N_MAX_TABLE) return AP_N_VETO;
+    const size_t cap=len;
+    unsigned char *data=malloc(cap);
+    if (!data) return AP_N_VETO;
+    int status=AP_N_VETO;
+    struct ap_n_expected expected;
+    if (selected) {
+        expected.id=selected->id;
+        expected.pcb_generation=selected->generation;
+        expected.uid=selected->uid;
+        expected.family=(uint32_t)selected->family;
+        expected.flags=(uint32_t)selected->flags;
+        memcpy(expected.address,&selected->address,sizeof(expected.address));
+    }
+    if (sysctlbyname("net.inet.tcp.pcblist_n",data,&len,NULL,0)) {
+        if (errno==ENOMEM) status=AP_N_UNSTABLE;
+    } else if (len<=cap) {
+        status=ap_n_parse(data,len,port,ipv6,selected ? &expected : NULL,scope_generation);
+    }
+    free(data);
+    return status;
+}
+
+static int n_scope_initial(uint16_t port, int ipv6, const struct selected_socket *selected,
+                           uint64_t *scope_generation) {
+    int status=AP_N_UNSTABLE;
+    for (int attempt=0;attempt<3 && status==AP_N_UNSTABLE;attempt++)
+        status=n_scope_once(port,ipv6,selected,scope_generation);
+    return status;
+}
+
 static int64_t now_ms(void) {
     struct timespec t;
     if (clock_gettime(CLOCK_MONOTONIC, &t)) return -1;
@@ -210,7 +266,16 @@ int ap_probe(uint16_t port, int ipv6, struct ap_observation *out) {
     for (int attempt=0; attempt<3 && result==AP_TABLE_UNSTABLE; attempt++) {
         result = table_once(port, ipv6, &selected);
     }
+    uint64_t scope_generation=0, last_scope_generation=0;
+    if (result == AP_NO_LISTENER) {
+        // Absence in BSD is not all-provider absence. Even this reason is
+        // permitted only when the extra view is consistent.
+        return n_scope_initial(port,ipv6,NULL,&scope_generation)==AP_N_CONSISTENT ?
+            AP_NO_LISTENER : AP_SCOPE_UNKNOWN;
+    }
     if (result != AP_OK) return result == AP_TABLE_UNSTABLE ? AP_SCOPE_UNKNOWN : result;
+    if (n_scope_initial(port,ipv6,&selected,&scope_generation)!=AP_N_CONSISTENT)
+        return AP_SCOPE_UNKNOWN;
     int *pids = calloc(AP_MAX_PROCS, sizeof(int));
     if (!pids) return AP_OWNER_UNKNOWN;
     int count = proc_listpids(PROC_UID_ONLY, geteuid(), pids, AP_MAX_PROCS * sizeof(int));
@@ -256,11 +321,14 @@ int ap_probe(uint16_t port, int ipv6, struct ap_observation *out) {
     if (get_bsd(pid, &b1) != 1 || process_start(&b1) != start || fd_match(pid, fd, &selected, port, ipv6) != 1) goto end;
     if (!observe_cwd(pid, out)) { result = AP_CWD_UNKNOWN; goto end; }
     if (table_once(port, ipv6, &last_socket) != AP_OK || !same_socket(&selected, &last_socket) ||
+        n_scope_once(port,ipv6,&last_socket,&last_scope_generation)!=AP_N_CONSISTENT ||
+        !scope_generation || scope_generation!=last_scope_generation ||
         fd_match(pid, fd, &selected, port, ipv6) != 1 || get_bsd(pid, &b2) != 1 || process_start(&b2) != start) goto end;
     out->pid = pid;
     out->uid = selected.uid;
     out->socket_id = selected.id;
     out->generation = selected.generation;
+    out->n_scope_generation = scope_generation;
     out->start = start;
     result = AP_OK;
 end:
