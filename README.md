@@ -11,6 +11,8 @@ of assuming that a responding port belongs to the checkout you intended, it
 looks for a same-user listener on the one loopback port you name and checks
 the evidence it can obtain about the listener's working directory.
 
+**Platform availability:** v0.2.1 is the stable Linux x86-64 release. For feedback, the separate [v0.3.0-preview.1 release](https://github.com/gamail767yo-a11y/agent-preflight/releases/tag/v0.3.0-preview.1) offers an experimental macOS BSD TCP evidence check (Intel and Apple Silicon), plus Windows x64/ARM64 listener diagnostics and a cooperative/trusted-child demo. Windows does **not** provide passive worktree-ownership verification: passive observation returns unknown (exit 2); cooperative results use distinct exit codes. These previews are not full cross-platform parity. See the [preview install and scope guide](https://github.com/gamail767yo-a11y/agent-preflight/blob/696a2977acddb72aade65a37c3c86aa5cf8a4b6f/docs/platform-previews-install.md) before choosing a package.
+
 [Worked example: One port, two checkouts](docs/field-note.md)
 
 ## Why a port number is not enough
@@ -33,7 +35,7 @@ brew install gamail767yo-a11y/tap/agent-preflight
 agent-preflight --version
 ```
 
-The formula currently builds from the v0.2.0 tagged source and is Linux-only. The latest GitHub release is v0.2.1. The listener check needs Linux `/proc`; this is not a macOS or Windows port.
+The formula currently builds from the v0.2.0 tagged source and is Linux-only. The latest **stable** GitHub release is v0.2.1. Its listener check needs Linux `/proc`; the stable release and formula are not macOS or Windows ports. The separate v0.3.0-preview.1 packages above are experimental.
 
 **Already have Go 1.22+?** Use the v0.2.1 source build below. The original v0.2.0 tag has a local module name and is **not** a supported `go install …@v0.2.0` target. The v0.2.1 checkout has the canonical module path; the documented source build was verified in [CI](https://github.com/gamail767yo-a11y/agent-preflight/actions/runs/51381015929).
 
@@ -50,7 +52,7 @@ go build -buildvcs=false -o agent-preflight ./cmd/agent-preflight
 
 Replace the checkout path and port with the values for your already running server. The check is read-only and sends no HTTP request. Exit 2 is uncertainty, not permission to proceed.
 
-[Successful push builds](https://github.com/gamail767yo-a11y/agent-preflight/actions/workflows/ci.yml) can also contain a native Linux x86-64 tar.gz and SHA-256 file under **Artifacts**. These are signed-in GitHub Actions downloads with limited retention, not registry packages. Extract the archive, verify its checksum (with `sha256sum -c`), and invoke `./agent-preflight` from the extracted directory. No macOS or Windows binary is offered.
+[Successful push builds](https://github.com/gamail767yo-a11y/agent-preflight/actions/workflows/ci.yml) can also contain a native Linux x86-64 tar.gz and SHA-256 file under **Artifacts**. These are signed-in GitHub Actions downloads with limited retention, not registry packages. Extract the archive, verify its checksum (with `sha256sum -c`), and invoke `./agent-preflight` from the extracted directory. These stable-branch artifacts do not include macOS or Windows binaries; use the separate prerelease packages above for the scoped previews.
 
 ## Build and run
 
@@ -74,8 +76,10 @@ when you type a hostname, so pass the address from the actual bound endpoint.
 IPv4 and IPv6 checkouts can differ even on the same numeric port. On the IPv4 
 path, possible IPv6 wildcard/mapped overlap still returns unknown rather than 
 guessing. The explicit IPv6 path does not fall back to IPv4. No DNS, TCP connection, HTTP request, credentials or browser are
-needed by the diagnostic. It is not a remote client. macOS and Windows
-process lookup are not implemented. Running the Linux version inside WSL can only inspect a server in its accessible Linux environment and network namespace; it is not native Windows process lookup.
+needed by the stable Linux diagnostic. It is not a remote client. In the
+stable Linux source described here, macOS and Windows process lookup are not
+implemented. The separate preview release above has different, explicitly
+limited platform modes. Running the Linux version inside WSL can only inspect a server in its accessible Linux environment and network namespace; it is not native Windows process lookup.
 
 ### Try it without your dev server
 
