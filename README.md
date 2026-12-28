@@ -28,14 +28,16 @@ Both synthetic listeners used exactly the same numeric port. These results are f
 
 ## 60-second quickstart (Linux)
 
-**Homebrew on Linux:** install the CLI from the [project tap](https://github.com/gamail767yo-a11y/homebrew-tap/blob/main/Formula/agent-preflight.rb) and check that it starts:
+**Version warning (Linux):** the [Homebrew tap](https://github.com/gamail767yo-a11y/homebrew-tap/blob/main/Formula/agent-preflight.rb) currently installs **v0.2.0**, not the latest stable release **v0.2.1**. Check `agent-preflight --version` before reproducing a report. For v0.2.1, use its checksum-verified Linux archive or source build below. The separate v0.3.0-preview.1 release is a prerelease, not a replacement for stable Linux.
+
+**Homebrew on Linux (v0.2.0):**
 
 ```sh
 brew install gamail767yo-a11y/tap/agent-preflight
 agent-preflight --version
 ```
 
-The formula currently builds from the v0.2.0 tagged source and is Linux-only. The latest **stable** GitHub release is v0.2.1. Its listener check needs Linux `/proc`; the stable release and formula are not macOS or Windows ports. The separate v0.3.0-preview.1 packages above are experimental.
+Expect `0.2.0` from the current formula, which builds the tagged source. Its listener check needs Linux `/proc`; the formula and stable release are not macOS or Windows ports.
 
 **Already have Go 1.22+?** Use the v0.2.1 source build below. The original v0.2.0 tag has a local module name and is **not** a supported `go install …@v0.2.0` target. The v0.2.1 checkout has the canonical module path; the documented source build was verified in [CI](https://github.com/gamail767yo-a11y/agent-preflight/actions/runs/51381015929).
 
@@ -47,7 +49,7 @@ The formula currently builds from the v0.2.0 tagged source and is Linux-only. Th
 git clone --branch v0.2.1 https://github.com/gamail767yo-a11y/agent-preflight.git
 cd agent-preflight
 go build -buildvcs=false -o agent-preflight ./cmd/agent-preflight
-./agent-preflight --project /path/to/your/checkout --port 3000 --format json
+./agent-preflight --project /path/to/your/checkout --address 127.0.0.1 --port 3000 --format json
 ```
 
 Replace the checkout path and port with the values for your already running server. The check is read-only and sends no HTTP request. Exit 2 is uncertainty, not permission to proceed.
@@ -127,6 +129,16 @@ Treat unavailable ownership or working-directory evidence as unknown,
 including when Docker, an IDE, a tunnel, shared sockets or several workers
 sit between you and the application. Check the launch command or
 application output separately if identity or version matters.
+
+**Before accepting a browser/QA result:** keep the tool version and preflight JSON
+with the selected literal endpoint (e.g. `127.0.0.1:3000` or `[::1]:3000`).
+Also attach the actual browser URL and independently obtained served-build/commit
+evidence alongside the intended checkout's commit. A directory match or
+`git rev-parse HEAD` in the expected checkout alone does not prove which commit
+the browser is seeing. Missing or mismatched evidence should block acceptance;
+do not substitute an IPv4 match for missing IPv6 evidence. These additional
+details are supplied by the tester or QA workflow, not collected by the CLI.
+See the [QA evidence checklist](docs/field-note.md#attach-evidence-before-qa-acceptance).
 
 Agent Preflight does not scan port ranges, change the repository, start or
 stop an existing service, kill any other process, reserve a port, or manage
