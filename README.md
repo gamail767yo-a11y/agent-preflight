@@ -13,7 +13,7 @@ the evidence it can obtain about the listener's working directory.
 
 **Platform availability:** v0.2.1 is the stable Linux x86-64 release. For feedback, the separate [v0.3.0-preview.1 release](https://github.com/gamail767yo-a11y/agent-preflight/releases/tag/v0.3.0-preview.1) offers an experimental macOS BSD TCP evidence check (Intel and Apple Silicon), plus Windows x64/ARM64 listener diagnostics and a cooperative/trusted-child demo. Windows does **not** provide passive worktree-ownership verification: passive observation returns unknown (exit 2); cooperative results use distinct exit codes. These previews are not full cross-platform parity. See the [preview install and scope guide](https://github.com/gamail767yo-a11y/agent-preflight/blob/696a2977acddb72aade65a37c3c86aa5cf8a4b6f/docs/platform-previews-install.md) before choosing a package.
 
-[Worked example: One port, two checkouts](docs/field-note.md)
+[Worked example: One port, two checkouts](docs/field-note.md) · [Reproduce the proof with the verified Linux release — no Go compiler](https://gamail767yo-a11y.github.io/agent-preflight/#reproduce)
 
 ## Why a port number is not enough
 
