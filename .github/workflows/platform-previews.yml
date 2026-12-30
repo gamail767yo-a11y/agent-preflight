@@ -89,7 +89,7 @@ jobs:
             --required-pass TestDarwinPreviewParser --required-pass TestDarwinPreviewScopeParser \
             --required-pass TestDarwinPreviewEvidenceScope --required-pass TestDarwinPreviewNetworkFramework \
             --required-pass TestDarwinPreviewInitialPairRetry \
-            --allowed-skip TestNativeFixture
+            --allowed-skip TestNativeFixture --allowed-skip TestServedContentFixture
           go vet ./...
       - name: Build and verify exact native preview artifact
         shell: bash

@@ -11,23 +11,18 @@ of assuming that a responding port belongs to the checkout you intended, it
 looks for a same-user listener on the one loopback port you name and checks
 the evidence it can obtain about the listener's working directory.
 
-### Experimental platform previews — 0.3.0-preview.1
+**Platform availability:** v0.2.1 is the stable Linux x86-64 release. For feedback, the separate [v0.3.0-preview.1 release](https://github.com/gamail767yo-a11y/agent-preflight/releases/tag/v0.3.0-preview.1) offers an experimental macOS BSD TCP evidence check (Intel and Apple Silicon), plus Windows x64/ARM64 listener diagnostics and a cooperative/trusted-child demo. Windows does **not** provide passive worktree-ownership verification: passive observation returns unknown (exit 2); cooperative results use distinct exit codes. These previews are not full cross-platform parity. See the [preview install and scope guide](https://github.com/gamail767yo-a11y/agent-preflight/blob/696a2977acddb72aade65a37c3c86aa5cf8a4b6f/docs/platform-previews-install.md) before choosing a package.
 
-Linux remains the supported passive worktree CLI. Experimental, explicitly
-opt-in sources are documented separately: [Darwin BSD-TCP adapter](docs/darwin-preview.md),
-[Windows TCP-table observation](preview/windows/passive/README.md),
-[cooperative response attestation](preview/windows/cooperative/README.md), and
-[trusted local Windows child launcher](preview/windows/cooperative/TRUSTED-LAUNCHER.md).
-Default macOS and Windows builds still report unsupported; the Windows
-companion and both cooperative modes do not establish arbitrary live OS
-worktree identity. Trusted-child and response-only modes are separate opt-in
-active checks, not passive ownership. Darwin is restricted to sampled BSD
-TCP evidence and private ABI profiles; other providers are not certified.
-
-See the [preview package and install guide](docs/platform-previews-install.md)
-and [Releases](https://github.com/gamail767yo-a11y/agent-preflight/releases)
-for the available versioned packages. Previews are not the stable release or
-a replacement for the existing Linux installation.
+**Development source:** this branch builds version `0.3.0-preview.1`, not
+the stable v0.2.1 binary. The opt-in [Darwin BSD TCP adapter](docs/darwin-preview.md)
+is restricted to its documented provider and native ABI profiles; ordinary
+untagged macOS and Windows builds remain unsupported. The separately named
+[Windows TCP-table observer](preview/windows/passive/README.md) reports unknown
+worktree. [Cooperative response](preview/windows/cooperative/README.md) and
+[trusted local child](preview/windows/cooperative/TRUSTED-LAUNCHER.md) modes are
+explicit active checks, not passive ownership. See the [development source
+package guide](docs/platform-previews-install.md) for these distinct boundaries.
+The stable Linux release and its original archive remain unchanged.
 
 [Worked example: One port, two checkouts](docs/field-note.md)
 
@@ -42,16 +37,28 @@ A preview may respond on the expected **numeric port** while serving another Git
 
 Both synthetic listeners used exactly the same numeric port. These results are from actual local processes, not a speed benchmark or proof that a responding web server serves the intended files. Reproduce them with `python3 scripts/demo-address.py ./agent-preflight` after building, on Linux with Git, Python 3, accessible procfs and IPv6 loopback.
 
+### A matching working directory is not a matching website
+
+The Linux integration fixture deliberately starts one HTTP listener with checkout A as its process working directory and checkout B as its document directory. Both are disposable Git worktrees with different dummy marker files. Run:
+
+```sh
+GOFLAGS=-buildvcs=false go test -v -count=1 -run '^TestServedContentFixture$' .
+```
+
+Expected evidence: the CLI returns **match (exit 0)** for checkout A and **different (exit 1)** for checkout B, but a separate fixture-only HTTP request reads checkout B's dummy marker. The test binds an ephemeral IPv4 loopback port and cleans up only its own child. Agent Preflight itself still sends no HTTP request. A match is checkout evidence, not proof of a served build, document root, browser route or commit. See the [separate QA evidence checklist](docs/field-note.md#attach-evidence-before-qa-acceptance).
+
 ## 60-second quickstart (Linux)
 
-**Homebrew on Linux:** install the CLI from the [project tap](https://github.com/gamail767yo-a11y/homebrew-tap/blob/main/Formula/agent-preflight.rb) and check that it starts:
+**Version warning (Linux):** the [Homebrew tap](https://github.com/gamail767yo-a11y/homebrew-tap/blob/main/Formula/agent-preflight.rb) currently installs **v0.2.0**, not the latest stable release **v0.2.1**. Check `agent-preflight --version` before reproducing a report. For v0.2.1, use its checksum-verified Linux archive or source build below. The separate v0.3.0-preview.1 release is a prerelease, not a replacement for stable Linux.
+
+**Homebrew on Linux (v0.2.0):**
 
 ```sh
 brew install gamail767yo-a11y/tap/agent-preflight
 agent-preflight --version
 ```
 
-The formula builds from the v0.2.0 tagged source and is Linux-only. The stable GitHub release is v0.2.1. The formula does not install or enable any platform preview.
+Expect `0.2.0` from the current formula, which builds the tagged source. Its listener check needs Linux `/proc`; the formula and stable release are not macOS or Windows ports.
 
 **Already have Go 1.22+?** Use the v0.2.1 source build below. The original v0.2.0 tag has a local module name and is **not** a supported `go install …@v0.2.0` target. The v0.2.1 checkout has the canonical module path; the documented source build was verified in [CI](https://github.com/gamail767yo-a11y/agent-preflight/actions/runs/51381015929).
 
@@ -63,14 +70,16 @@ The formula builds from the v0.2.0 tagged source and is Linux-only. The stable G
 git clone --branch v0.2.1 https://github.com/gamail767yo-a11y/agent-preflight.git
 cd agent-preflight
 go build -buildvcs=false -o agent-preflight ./cmd/agent-preflight
-./agent-preflight --project /path/to/your/checkout --port 3000 --format json
+./agent-preflight --project /path/to/your/checkout --address 127.0.0.1 --port 3000 --format json
 ```
 
 Replace the checkout path and port with the values for your already running server. The check is read-only and sends no HTTP request. Exit 2 is uncertainty, not permission to proceed.
 
-[Successful push builds](https://github.com/gamail767yo-a11y/agent-preflight/actions/workflows/ci.yml) can also contain a native Linux x86-64 tar.gz and SHA-256 file under **Artifacts**. These are signed-in GitHub Actions downloads with limited retention, not registry packages. The stable v0.2.1 release offers only the Linux binary; explicitly labeled platform preview packages are separate from it.
+[Successful push builds](https://github.com/gamail767yo-a11y/agent-preflight/actions/workflows/ci.yml) can also contain a native Linux x86-64 tar.gz and SHA-256 file under **Artifacts**. These are signed-in GitHub Actions downloads with limited retention, not registry packages. Extract the archive, verify its checksum (with `sha256sum -c`), and invoke `./agent-preflight` from the extracted directory. Development push builds from this revision produce a separately named `agent-preflight-v0.3.0-preview.1-linux-x86_64.tar.gz` artifact, not a stable release. The stable v0.2.1 download is unchanged. For native macOS and Windows evidence, use the separate, explicitly labeled previews and their package guide.
 
 ## Build and run
+
+Building from this development checkout reports `0.3.0-preview.1`. To build the stable v0.2.1 release instead, use the tagged checkout above.
 
 Use Linux with a normally accessible `/proc`, Git on PATH, and
 [Go](https://go.dev/dl/) 1.22 or newer. The checked build toolchain is Go 1.27.5, and the project has no
@@ -92,9 +101,10 @@ when you type a hostname, so pass the address from the actual bound endpoint.
 IPv4 and IPv6 checkouts can differ even on the same numeric port. On the IPv4 
 path, possible IPv6 wildcard/mapped overlap still returns unknown rather than 
 guessing. The explicit IPv6 path does not fall back to IPv4. No DNS, TCP connection, HTTP request, credentials or browser are
-needed by the passive diagnostic. It is not a remote client. An ordinary
-macOS or Windows build remains unsupported; see the explicitly scoped
-experimental modes above. Running the Linux version inside WSL can only inspect a server in its accessible Linux environment and network namespace; it is not native Windows process lookup.
+needed by the passive Linux diagnostic. It is not a remote client. Stable
+Linux v0.2.1 and ordinary untagged macOS or Windows builds offer no native
+macOS or Windows worktree verification. See the opt-in experimental modes
+above for their different, explicitly limited scope. Running the Linux version inside WSL can only inspect a server in its accessible Linux environment and network namespace; it is not native Windows process lookup.
 
 ### Try it without your dev server
 
@@ -121,7 +131,9 @@ against independently observed listener/cwd facts using Git and `lsof`.
 For scripts, use the built executable and inspect its exit code, not a
 substring in text output. The Go launcher can wrap a child’s nonzero status. Normal reports go to stdout, including nonzero diagnostic results. Invalid command-line syntax writes a short usage error to stderr and does not produce a report.
 JSON includes `schema_version`, `status`, `reason` and the selected
-`endpoint`; it omits PID, cwd, branch, arguments and environment. Use
+`endpoint`; the opt-in Darwin preview additionally marks its restricted
+`evidence_scope`. The Linux report remains unchanged. Reports omit PID, cwd,
+branch, arguments and environment. Use
 `--format html > preflight.html` for a local visual report.
 
 For example, write an HTML receipt without treating a nonzero result as
@@ -142,6 +154,16 @@ Treat unavailable ownership or working-directory evidence as unknown,
 including when Docker, an IDE, a tunnel, shared sockets or several workers
 sit between you and the application. Check the launch command or
 application output separately if identity or version matters.
+
+**Before accepting a browser/QA result:** keep the tool version and preflight JSON
+with the selected literal endpoint (e.g. `127.0.0.1:3000` or `[::1]:3000`).
+Also attach the actual browser URL and independently obtained served-build/commit
+evidence alongside the intended checkout's commit. A directory match or
+`git rev-parse HEAD` in the expected checkout alone does not prove which commit
+the browser is seeing. Missing or mismatched evidence should block acceptance;
+do not substitute an IPv4 match for missing IPv6 evidence. These additional
+details are supplied by the tester or QA workflow, not collected by the CLI.
+See the [QA evidence checklist](docs/field-note.md#attach-evidence-before-qa-acceptance).
 
 Agent Preflight does not scan port ranges, change the repository, start or
 stop an existing service, kill any other process, reserve a port, or manage
