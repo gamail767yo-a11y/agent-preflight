@@ -88,6 +88,7 @@ curl -fL --max-time 45 -sS "$base/agent-preflight-linux-x86_64.tar.gz.sha256" -o
 sha256sum -c agent-preflight-linux-x86_64.tar.gz.sha256
 tar -xzf agent-preflight-linux-x86_64.tar.gz
 ./agent-preflight --version
+test "$(./agent-preflight --version)" = 0.2.1
 python3 scripts/demo-address.py ./agent-preflight
 )</code></pre><p class="muted">The subshell stops on an unsuccessful download, checksum, extraction, or fixture assertion without closing your current shell. The fixture cleans up its own temporary trees and listeners; the cloned files stay in your chosen directory.</p></details><details><summary>Build from the tagged source instead (Go 1.22+)</summary><p>Requires Linux, Git, Go, Python 3 and IPv6 loopback. Start in a fresh directory.</p><pre><code>git clone --branch v0.2.1 https://github.com/gamail767yo-a11y/agent-preflight.git
 cd agent-preflight
