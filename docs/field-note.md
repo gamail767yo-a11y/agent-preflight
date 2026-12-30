@@ -41,7 +41,7 @@ To reproduce the underlying decision without anyone's project, in this repositor
 
 A [public LobeHub acceptance playbook](https://github.com/lobehub/lobehub/blob/canary/.agents/acceptance/common-mistakes.md#l-s21--starting-the-dev-server-by-a-relative-path-from-a-worktree) documents a real failure class: a command run from the wrong checkout can start a healthy server while testing the wrong change. A separate [Codex handoff report](https://github.com/openai/codex/issues/34238) describes the worktree attachment problem, and [Claude Code issue 88967](https://github.com/anthropics/claude-code/issues/88967) describes a stale worktree commit. These are different failures; Agent Preflight does not repair them, detect an editing path by itself, or compare commit IDs. The following local wrapper checks shell/commit identity separately using Git, then checks the listener using the published Linux CLI.
 
-Ask the handing-off person or trusted job record for the intended absolute checkout path and full immutable commit ID **before** starting a receiving shell. Do not derive the intended commit from the receiving shell itself. Run the wrapper from the actual shell that will run the browser test, with the exact literal address and port that its base URL uses. Set `AP_BIN` to the absolute path of the [checksum-verified stable Linux v0.2.1 executable](https://gamail767yo-a11y.github.io/agent-preflight/#reproduce). This recipe needs ordinary Git, a POSIX shell and same-user Linux procfs access, not an elevated permission or install hook.
+Ask the handing-off person or trusted job record for the intended absolute checkout path and full immutable commit ID **before** starting a receiving shell. Do not derive the intended commit from the receiving shell itself. Run the wrapper from the actual shell that will run the browser test, with the exact literal address and port that its base URL uses. The shell may be inside a subdirectory of the checkout. Start with an ordinary shell without Git-local environment overrides; those variables can redirect Git's working-tree or metadata lookup, so the wrapper refuses them (including empty values) instead of silently trusting or changing them. It also checks the physical working directory is contained in the resolved root. Set `AP_BIN` to the absolute path of the [checksum-verified stable Linux v0.2.1 executable](https://gamail767yo-a11y.github.io/agent-preflight/#reproduce). This recipe needs ordinary Git, a POSIX shell and same-user Linux procfs access, and the standard Linux `printenv` utility, not an elevated permission or install hook.
 
 Save the following as a local script outside the repository changes, for example `/path/to/check-handoff.sh`:
 
@@ -56,10 +56,28 @@ umask 077
 : "${DEV_PORT:?set the exact port used by browser tests}"
 : "${AP_BIN:?set the absolute path to the checksum-verified Linux v0.2.1 binary}"
 
+# Git-local environment variables can redirect identity lookups to another
+# checkout. Refuse even empty overrides; never print their names or values.
+git_env_names=$(git rev-parse --local-env-vars) || exit 2
+for name in $git_env_names; do
+  if printenv "$name" >/dev/null 2>&1; then
+    printf '%s\n' 'STOP: run from a shell with no Git-local environment overrides.' >&2
+    exit 2
+  fi
+done
+cwd=$(pwd -P) || exit 2
+
 expected_root=$(git -C "$EXPECTED_CHECKOUT" rev-parse --show-toplevel) || exit 2
 actual_root=$(git rev-parse --show-toplevel) || exit 2
 expected_root=$(cd "$expected_root" && pwd -P) || exit 2
 actual_root=$(cd "$actual_root" && pwd -P) || exit 2
+# A normal shell may be in a subdirectory, but never outside its actual root.
+if [ "$actual_root" != / ]; then
+  case "$cwd" in
+    "$actual_root"|"$actual_root"/*) ;;
+    *) printf '%s\n' 'STOP: physical shell location is outside the Git checkout.' >&2; exit 2 ;;
+  esac
+fi
 if [ "$actual_root" != "$expected_root" ]; then
   printf '%s\n' 'STOP: current shell is in a different checkout.' >&2
   exit 2
@@ -120,5 +138,10 @@ A local synthetic verification with two linked worktrees at different commits, t
 | Receiving shell in the intended checkout, but supplied handoff commit differs | wrapper exit 2, stops before CLI |
 | Intended checkout and commit, listener in the other checkout | CLI exit 1, `different_worktree` |
 | Intended checkout and commit, listener in the same checkout | CLI exit 0, `same_worktree` |
+| Receiving shell in a subdirectory of the intended checkout, same listener | CLI exit 0, `same_worktree` |
+| Inherited Git-local environment redirects from a sibling checkout or a directory outside Git | wrapper exit 2, stops before CLI |
+| An inherited empty Git-local environment override | wrapper exit 2, stops before CLI |
+
+The override tests used `GIT_DIR` and `GIT_WORK_TREE`, including an empty variable; they produced no receipt and printed no override values.
 
 The wrapper's local Git guard also uses exit 2 to stop on insufficient or contradictory evidence. These are local workflow checks, not new Agent Preflight options or output fields. A match does not prove that the branch has no uncommitted changes, that the server is healthy, or that its served files/build correspond to that commit. A server, shell or worktree may change after the check. Require the independent browser endpoint and served-build evidence described above before final acceptance; do not use the receipt to stop another person's process or bypass permission checks. Keep the temporary receipt directory local, and remove it when no longer needed. Only the synthetic verification was performed; no LobeHub, Codex, Claude Code, or third-party project was run or endorsed by this test.
