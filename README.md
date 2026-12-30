@@ -24,7 +24,7 @@ explicit active checks, not passive ownership. See the [development source
 package guide](docs/platform-previews-install.md) for these distinct boundaries.
 The stable Linux release and its original archive remain unchanged.
 
-[Worked example: One port, two checkouts](docs/field-note.md)
+[Worked example: One port, two checkouts](docs/field-note.md) · [Reproduce the proof with the verified Linux release — no Go compiler](https://gamail767yo-a11y.github.io/agent-preflight/#reproduce)
 
 ## Why a port number is not enough
 
