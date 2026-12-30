@@ -34,3 +34,5 @@ In the same QA record, attach:
 If ownership evidence is absent, different or unknown, stop. If the browser endpoint, served build or commit cannot be corroborated, mark acceptance pending even when preflight returned match. These are manual or QA-workflow attachments: Agent Preflight never opens a browser, sends an HTTP request, inspects the served files or emits commit IDs. Before sharing receipts outside your team, redact credentials, tokens and sensitive URL parameters; keep private evidence local when necessary.
 
 To reproduce the underlying decision without anyone's project, in this repository run `python3 scripts/demo-address.py "$(command -v agent-preflight)"` on Linux with Git, Python 3, accessible same-user procfs and IPv6 loopback. The fixture creates its own disposable two-worktree listeners and asserts the four exit codes `0, 1, 1, 0`; it does not change an existing server.
+
+[Troubleshoot unknown or invalid preflight results without elevating permissions](unknown-owner-troubleshooting.md).
