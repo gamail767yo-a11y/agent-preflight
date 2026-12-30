@@ -26,6 +26,16 @@ A preview may respond on the expected **numeric port** while serving another Git
 
 Both synthetic listeners used exactly the same numeric port. These results are from actual local processes, not a speed benchmark or proof that a responding web server serves the intended files. Reproduce them with `python3 scripts/demo-address.py ./agent-preflight` after building, on Linux with Git, Python 3, accessible procfs and IPv6 loopback.
 
+### A matching working directory is not a matching website
+
+The Linux integration fixture deliberately starts one HTTP listener with checkout A as its process working directory and checkout B as its document directory. Both are disposable Git worktrees with different dummy marker files. Run:
+
+```sh
+GOFLAGS=-buildvcs=false go test -v -count=1 -run '^TestServedContentFixture$' .
+```
+
+Expected evidence: the CLI returns **match (exit 0)** for checkout A and **different (exit 1)** for checkout B, but a separate fixture-only HTTP request reads checkout B's dummy marker. The test binds an ephemeral IPv4 loopback port and cleans up only its own child. Agent Preflight itself still sends no HTTP request. A match is checkout evidence, not proof of a served build, document root, browser route or commit. See the [separate QA evidence checklist](docs/field-note.md#attach-evidence-before-qa-acceptance).
+
 ## 60-second quickstart (Linux)
 
 **Version warning (Linux):** the [Homebrew tap](https://github.com/gamail767yo-a11y/homebrew-tap/blob/main/Formula/agent-preflight.rb) currently installs **v0.2.0**, not the latest stable release **v0.2.1**. Check `agent-preflight --version` before reproducing a report. For v0.2.1, use its checksum-verified Linux archive or source build below. The separate v0.3.0-preview.1 release is a prerelease, not a replacement for stable Linux.
