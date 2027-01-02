@@ -64,6 +64,7 @@ func TestCheckRejectsAllIdentityChangesDuringObservedRace(t *testing.T) {
 		{"new PID", func(o *listenerObservation) { o.pid++ }},
 		{"same PID new start time", func(o *listenerObservation) { o.start++ }},
 		{"different inode", func(o *listenerObservation) { o.inode++ }},
+		{"different supplemental socket generation", func(o *listenerObservation) { o.scopeGeneration++ }},
 		{"uid change", func(o *listenerObservation) { o.uid++ }},
 		{"cwd change", func(o *listenerObservation) { o.cwd += "-moved" }},
 	}
@@ -111,5 +112,60 @@ func TestCheckDoesNotCompareAnUnprovenOwner(t *testing.T) {
 	})
 	if r.Reason != "listener_owner_unknown" {
 		t.Fatalf("bad incompleteness result: %#v", r)
+	}
+}
+
+func TestUnsupportedPlatformSkipsProjectAndListener(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		project string
+		port    int
+		reason  string
+	}{
+		{"valid", "/not-inspected", 8080, "unsupported_platform"},
+		{"network-like path", `\\server\share\not-inspected`, 8080, "unsupported_platform"},
+		{"empty project", "", 8080, "invalid_input"},
+		{"invalid port", "/not-inspected", 0, "invalid_input"},
+		{"negative port", "/not-inspected", -1, "invalid_input"},
+		{"oversize port", "/not-inspected", 65536, "invalid_input"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := checkPlatformWith(tc.project, tc.port, false, func(string) (Worktree, error) {
+				t.Fatal("must not resolve a path or run Git on an unsupported platform")
+				return Worktree{}, nil
+			}, func(Worktree, string) (Status, string) {
+				t.Fatal("must not compare worktrees on an unsupported platform")
+				return StatusUnknown, ""
+			}, func(int) (listenerObservation, string) {
+				t.Fatal("must not inspect or connect to a listener on an unsupported platform")
+				return listenerObservation{}, ""
+			})
+			if r.Status != StatusUnknown || r.Reason != tc.reason || r.Port != tc.port || r.ExitCode() != 2 {
+				t.Fatalf("unexpected result: %#v", r)
+			}
+		})
+	}
+}
+
+func TestSupportedPlatformKeepsLegacyCheck(t *testing.T) {
+	calls := ""
+	r := checkPlatformWith("/expected", 8080, true, func(path string) (Worktree, error) {
+		if path != "/expected" {
+			t.Fatal("incorrect project")
+		}
+		calls += "resolve;"
+		return Worktree{}, nil
+	}, func(Worktree, string) (Status, string) {
+		calls += "compare;"
+		return StatusMatch, "ignored"
+	}, func(port int) (listenerObservation, string) {
+		if port != 8080 {
+			t.Fatal("incorrect port")
+		}
+		calls += "probe;"
+		return fixtureOwner, ""
+	})
+	if calls != "resolve;probe;compare;probe;" || r.Status != StatusMatch || r.Reason != "same_worktree" || r.ExitCode() != 0 {
+		t.Fatalf("legacy check changed: %#v, order %s", r, calls)
 	}
 }

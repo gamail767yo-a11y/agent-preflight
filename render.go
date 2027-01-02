@@ -17,6 +17,7 @@ type renderedResult struct {
 	Status        string `json:"status"`
 	Reason        string `json:"reason"`
 	Endpoint      string `json:"endpoint"`
+	EvidenceScope string `json:"evidence_scope,omitempty"`
 }
 
 type presentation struct {
@@ -33,6 +34,7 @@ var safeReasons = map[string]string{
 	"invalid_input":             "The request was not valid for this local check.",
 	"project_unknown":           "The expected working tree could not be verified.",
 	"no_listener":               "No listener was observed at the requested endpoint. No working-tree match can be confirmed.",
+	"bsd_listener_not_observed":  "No BSD TCP listener was observed at the requested endpoint. Other networking providers are outside this evidence scope.",
 	"listener_scope_unknown":    "Listener evidence was unavailable or incomplete for this local endpoint.",
 	"listener_ambiguous":        "Multiple or ambiguous listener observations prevent a reliable match.",
 	"listener_owner_unknown":    "The operating system did not identify a unique, inspectable listener owner.",
@@ -57,6 +59,7 @@ func decision(result Result) (presentation, error) {
 	base := renderedResult{
 		SchemaVersion: renderSchemaVersion,
 		Endpoint:      net.JoinHostPort(address, port),
+		EvidenceScope: passiveReportScope,
 		Status:        string(StatusUnknown),
 		Reason:        "listener_scope_unknown",
 	}
@@ -70,7 +73,8 @@ func decision(result Result) (presentation, error) {
 		label, style = "Different worktree", "different"
 	case StatusUnknown:
 		if _, ok := safeReasons[result.Reason]; ok && result.Reason != "same_worktree" &&
-			result.Reason != "different_worktree" {
+			result.Reason != "different_worktree" &&
+			(result.Reason != "bsd_listener_not_observed" || passiveReportScope != "") {
 			base.Reason = result.Reason
 		}
 	}
@@ -81,6 +85,7 @@ func decision(result Result) (presentation, error) {
 }
 
 const reportLimits = "A point-in-time ownership check, not an HTTP health check, a server identity assertion, or a guarantee about what will listen next."
+const darwinPreviewLimits = " Scope: experimental Darwin BSD TCP evidence only; other network providers, proxies and forwarding are not certified."
 const reportPrivacy = "Only the requested loopback endpoint and a scoped result are shown. No process IDs, branch labels, or paths are included."
 const reportNoActions = "Inspection only. No request was sent to the listener; no process was started, stopped, or changed."
 
@@ -93,6 +98,10 @@ func Render(w io.Writer, result Result, format string) error {
 	if err != nil {
 		return err
 	}
+	limits := reportLimits
+	if passiveReportScope != "" {
+		limits += darwinPreviewLimits
+	}
 	switch format {
 	case "json":
 		out := json.NewEncoder(w)
@@ -100,13 +109,13 @@ func Render(w io.Writer, result Result, format string) error {
 		return out.Encode(view.renderedResult)
 	case "text":
 		_, err := fmt.Fprintf(w, "Agent Preflight\n%s · %s\n%s\n\n%s\n%s\n", view.Endpoint, view.Label,
-			view.Explanation, reportLimits, reportNoActions)
+			view.Explanation, limits, reportNoActions)
 		return err
 	case "html":
 		return reportPage.Execute(w, struct {
 			presentation
 			Limits, Privacy, NoActions string
-		}{view, reportLimits, reportPrivacy, reportNoActions})
+		}{view, limits, reportPrivacy, reportNoActions})
 	default:
 		return errors.New("unsupported report format")
 	}

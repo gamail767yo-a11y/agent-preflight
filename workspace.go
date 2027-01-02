@@ -62,7 +62,7 @@ func canonicalDirectory(path string) (string, os.FileInfo, error) {
 	if err != nil || !usablePath(absolute) {
 		return "", nil, errWorkspace
 	}
-	info, err := os.Stat(absolute)
+	info, err := directoryIdentity(absolute)
 	if err != nil || !info.IsDir() {
 		return "", nil, errWorkspace
 	}
@@ -84,7 +84,7 @@ func rootContains(root, candidate string, info os.FileInfo) bool {
 	// directory identities on genuine ancestors, never string prefixes.
 	if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
 		for current := candidate; ; {
-			stat, err := os.Stat(current)
+			stat, err := directoryIdentity(current)
 			if err != nil {
 				return false
 			}
@@ -177,7 +177,7 @@ func (w Worktree) stillExists() bool {
 	if w.root == "" || w.info == nil {
 		return false
 	}
-	now, err := os.Stat(w.root)
+	now, err := directoryIdentity(w.root)
 	return err == nil && now.IsDir() && os.SameFile(w.info, now)
 }
 
